@@ -72,23 +72,14 @@
       <!-- Finanzen -->
       <section class="view" data-view="finance" aria-labelledby="finance-title" hidden>
         <h1 class="view-title" id="finance-title">Finanzen</h1>
-        <div class="card finance-grid">
-          <div><span>Einnahmen</span><strong class="positive" id="total-revenue">–</strong></div>
-          <div><span>Fahrtkosten</span><strong class="negative" id="total-costs">–</strong></div>
-          <div><span>Gewinn</span><strong id="total-profit">–</strong></div>
-          <div><span>Erledigte Aufträge</span><strong id="completed-count">–</strong></div>
-        </div>
-        <div class="card finance-grid">
-          <div><span>Fahrzeugkäufe</span><strong class="negative" id="vehicle-spend">–</strong></div>
-          <div><span>Fahrzeugverkäufe</span><strong class="positive" id="vehicle-sales">–</strong></div>
-          <div><span>Wert des Fuhrparks</span><strong id="fleet-value">–</strong></div>
-        </div>
+        <div id="finance-details" class="stack"></div>
+        <div class="card" id="save-tools"></div>
+        <input type="file" id="import-file" accept=".json,application/json" hidden>
         <div class="card">
           <h2>Spiel</h2>
-          <p class="hint">Der Spielstand wird automatisch auf diesem Gerät gespeichert.</p>
           <button class="button button-danger button-block" id="new-game" type="button">Neues Spiel starten</button>
         </div>
-        <p class="footer-note">Version 0.4</p>
+        <p class="footer-note">Version 0.61</p>
       </section>
     </main>
 

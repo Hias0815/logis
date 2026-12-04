@@ -1,4 +1,4 @@
-/* Logistikspiel V0.4 – Mobile-first Layout */
+/* Logistikspiel V0.61 – Mobile-first Layout */
 :root {
   color-scheme: light;
   --navy: #142338;
@@ -226,3 +226,60 @@ h1, h2, h3, p { margin: 0; }
 .shop-item .button { flex: 0 0 auto; min-width: 112px; }
 .vehicle-card { cursor: pointer; }
 .sell-hint { font-size: 12px; color: var(--muted); }
+
+/* V0.41: Fahrzeuge umbenennen */
+.vehicle-name-row { display: inline-flex; align-items: center; gap: 4px; }
+.vehicle-head > span { display: grid; min-width: 0; }
+.rename-button { width: 36px; height: 36px; margin: -6px 0; border: 0; border-radius: 8px; background: transparent; color: var(--muted); display: grid; place-items: center; }
+.rename-button:hover, .rename-button:focus-visible { background: #f1f4f7; color: var(--navy); }
+.rename-form { display: grid; gap: 6px; cursor: default; }
+.rename-label { font-size: 12px; color: var(--muted); }
+.rename-input { width: 100%; min-height: 44px; border: 1px solid #c9d3dc; border-radius: 10px; padding: 8px 12px; font-size: 16px; font-weight: 700; background: #fff; }
+.rename-input:focus { outline: 3px solid #d7a94b66; border-color: var(--accent-deep); }
+.rename-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+
+/* V0.5: laufende Kosten und Finanzübersicht */
+.balance strong.is-negative { color: #ff9d94; }
+.finance-grid strong small { font-size: 12px; font-weight: 600; color: var(--muted); }
+.row.total { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 8px; font-weight: 800; }
+.row.total > span:first-child { color: var(--ink); }
+.cost-note { font-size: 12px; color: var(--muted); margin-top: 6px; }
+.warning-card { border-color: #f0cfcb; background: var(--red-soft); color: #8e3c35; display: grid; gap: 4px; font-size: 13px; }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 11px; color: var(--muted); margin-bottom: 8px; }
+.chart-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.legend-bar { width: 14px; height: 6px; border-radius: 3px; display: inline-block; }
+.legend-bar.income { background: var(--green); }
+.legend-bar.expense { background: var(--red); }
+.day-chart { display: grid; gap: 8px; }
+.day-row { display: grid; grid-template-columns: 54px 1fr 78px; align-items: center; gap: 8px; font-size: 12px; }
+.day-label { display: grid; color: var(--muted); font-weight: 700; }
+.day-label small { font-size: 10px; font-weight: 600; color: var(--accent-deep); }
+.day-row.is-today .day-label { color: var(--ink); }
+.day-bars { display: grid; gap: 3px; }
+.day-bar { height: 7px; border-radius: 4px; background: #edf0f2; overflow: hidden; }
+.day-bar > span { display: block; height: 100%; border-radius: 4px; }
+.day-bar.income > span { background: var(--green); }
+.day-bar.expense > span { background: var(--red); }
+.day-net { text-align: right; font-weight: 750; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ledger-item { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 12.5px; padding: 7px 0; border-top: 1px solid var(--line); }
+.ledger-item:first-of-type { border-top: 0; }
+.ledger-main { display: grid; min-width: 0; }
+.ledger-main strong { font-weight: 650; overflow: hidden; text-overflow: ellipsis; }
+.ledger-main span { color: var(--muted); font-size: 11px; }
+.ledger-amount { font-weight: 750; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* V0.6: mehrere Lager */
+.warehouse-card { display: grid; gap: 8px; }
+.warehouse-card.is-main { border-color: #e5c785; }
+.finance-grid:has(> div:nth-child(3):last-child) > div:last-child { grid-column: 1 / -1; }
+.field-label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
+.select { width: 100%; min-height: 44px; border: 1px solid #c9d3dc; border-radius: 10px; padding: 8px 10px; font-size: 15px; background: #fff; margin-bottom: 8px; }
+.select:focus { outline: 3px solid #d7a94b66; border-color: var(--accent-deep); }
+
+/* V0.61: Spielstand exportieren / importieren */
+.save-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 10px; }
+#save-tools > .button-block { margin-top: 8px; }
+.import-preview { display: grid; gap: 2px; margin-top: 10px; border: 1px solid #9ab7dc; background: var(--blue-soft); border-radius: 12px; padding: 10px 12px; }
+.import-preview > strong { font-size: 14px; }
+.import-file { font-size: 11px; color: var(--muted); word-break: break-all; margin-bottom: 4px; }
+.import-preview .rename-actions { margin-top: 8px; }

@@ -1,20 +1,60 @@
 (() => {
   "use strict";
 
-  // ===== Logistikspiel V0.4 =====
+  // ===== Logistikspiel V0.61 =====
+  // Neu in V0.61: Spielstand als Datei exportieren und importieren (inkl. Übernahme älterer Versionen).
+  // Neu in V0.6: mehrere Lager (bauen, ausbauen, auflösen), Miete je nach Ausbaustufe,
+  // Ein-/Auslagern an jedem eigenen Lager, Lagerinvestitionen in der Finanzübersicht.
+  // Neu in V0.5: laufende Kosten (Fixkosten je Fahrzeug, Lagermiete, täglich um 00:00),
+  // Buchungsjournal, Tagesauswertung und neue Finanzübersicht.
+  // Neu in V0.41: Fahrzeuge umbenennen (Fuhrpark), Startpunkt der Fahrzeuge in Ingolstadt.
   // Neu in V0.4: Fahrzeuge kaufen und verkaufen, automatische Pause wenn alle Fahrzeuge bereit sind,
   // Lager in Ingolstadt.
   // Normale Aufträge gehen von A nach B; der Spieler kombiniert sie selbst. Sonderaufträge (A + B → C) sind die Ausnahme.
 
-  const GAME_VERSION = "V0.4";
-  const SAVE_KEY = "logis-save-v04";
+  const GAME_VERSION = "V0.61";
+  const SAVE_KEY = "logis-save-v06";
   // Ältere Speicherstände (nur zum Übernehmen)
-  const LEGACY_KEYS = ["alpenlogistik-save-v032", "alpenlogistik-save-v031", "alpenlogistik-save-v3", "alpenlogistik-save-v2", "alpenlogistik-save-v1"];
+  const LEGACY_KEYS = ["logis-save-v05", "logis-save-v04", "alpenlogistik-save-v032", "alpenlogistik-save-v031", "alpenlogistik-save-v3", "alpenlogistik-save-v2", "alpenlogistik-save-v1"];
   const BACKUP_KEY = "logis-save-backup";
-  const SAVE_VERSION = 6; // interne Spielstandversion (V0.4)
+  const PRE_IMPORT_KEY = "logis-save-before-import"; // Sicherung des Spielstands vor dem letzten Import
+  const EXPORT_FORMAT = "logis-save";               // Kennung der Exportdatei
+  const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
+  const SAVE_VERSION = 8; // interne Spielstandversion (V0.6 / V0.61 – Export ändert das Format nicht)
+  // Wichtig für spätere Versionen: Bei jeder Formatänderung SAVE_VERSION erhöhen und eine
+  // migrateVxtoVy-Funktion in upgradeSave() ergänzen. Alte Migrationen nie entfernen –
+  // nur so lassen sich exportierte Spielstände aus älteren Versionen weiter importieren.
+  const SAVE_VERSION_LABELS = { 1: "V0.1", 2: "V0.2", 3: "V0.3", 4: "V0.31", 5: "V0.32", 6: "V0.4", 7: "V0.5", 8: "V0.6" };
   const START_WAREHOUSE_CAPACITY = 20;
   const WAREHOUSE_CITY = "Ingolstadt";  // zentraler Standort; hier werden auch neue Fahrzeuge ausgeliefert
   const ORDER_PREFIX = "T";             // Auftragsnummern: T-1001 …
+  const START_CITY = WAREHOUSE_CITY;    // Startpunkt der Fahrzeuge bei neuem Spiel
+  const MAX_NAME_LENGTH = 24;
+
+  // ===== Laufende Kosten (V0.5) =====
+  // Fixkosten je Fahrzeug (Versicherung, Steuer, Fahrer) und Lagermiete werden täglich um 00:00 abgebucht.
+  // Kraftstoff/Maut wird weiterhin pro Fahrt berechnet (costPerKm).
+  // ===== Lager (V0.6) =====
+  // Jede Ausbaustufe bringt 20 Stellplätze. Stufe 1 = 20 Paletten, Stufe 5 = 100 Paletten.
+  const WAREHOUSE_STEP_CAPACITY = 20;
+  const WAREHOUSE_MAX_LEVEL = 5;
+  const WAREHOUSE_BASE_RENT = 150;       // Miete pro Tag in Stufe 1
+  const WAREHOUSE_RENT_PER_LEVEL = 75;   // zusätzliche Miete pro weiterer Stufe
+  const WAREHOUSE_BUILD_PRICE = 10000;   // neues Lager (Stufe 1)
+  const WAREHOUSE_UPGRADE_PRICE = 4000;  // × aktuelle Stufe (4.000, 8.000, 12.000, 16.000)
+  const WAREHOUSE_REFUND = 0.5;          // Rückerstattung beim Auflösen: 50 % der Investition
+  const LEDGER_MAX = 60;       // so viele Buchungen werden gespeichert
+  const DAY_STATS_KEEP = 14;   // so viele Tage Tagesauswertung werden gespeichert
+  const CATEGORIES = {
+    revenue: { label: "Vergütung", sign: 1 },
+    fuel: { label: "Fahrtkosten", sign: -1 },
+    fixed: { label: "Fixkosten Fahrzeuge", sign: -1 },
+    rent: { label: "Lagermiete", sign: -1 },
+    buy: { label: "Fahrzeugkauf", sign: -1 },
+    sell: { label: "Fahrzeugverkauf", sign: 1 },
+    whBuy: { label: "Lagerinvestition", sign: -1 },
+    whSell: { label: "Lagerauflösung", sign: 1 }
+  };
 
   // Zeit: Bei 1× entspricht 1 Spielstunde 1 Sekunde Echtzeit.
   const GAME_MINUTES_PER_REAL_MS = 60 / 1000;
@@ -95,8 +135,8 @@
   ];
 
   const vehicleTypes = {
-    van: { label: "Kleiner Transporter", name: "Transporter", short: "T", capacity: 4, costPerKm: 1.2, speedKmh: 75, price: 6000 },
-    truck: { label: "Großer Lkw", name: "Lkw", short: "LK", capacity: 20, costPerKm: 2.1, speedKmh: 60, price: 18000 }
+    van: { label: "Kleiner Transporter", name: "Transporter", short: "T", capacity: 4, costPerKm: 1.2, speedKmh: 75, price: 6000, dailyCost: 120 },
+    truck: { label: "Großer Lkw", name: "Lkw", short: "LK", capacity: 20, costPerKm: 2.1, speedKmh: 60, price: 18000, dailyCost: 300 }
   };
   // Wiederverkaufswert: sofort 20 % Abschlag, danach 1 % pro Spieltag, mindestens 30 % des Kaufpreises
   const RESALE_START = 0.8;
@@ -122,6 +162,8 @@
   let activeView = "map";
   let sheetOpen = false;
   let dockActions = [];
+  let renamingVehicleId = null; // Fahrzeug, dessen Name gerade bearbeitet wird
+  let pendingImport = null;     // geprüfter Spielstand aus einer Datei, wartet auf Bestätigung
   const newOfferIds = new Set();
   let lastTickReal = performance.now();
   let lastAutosaveReal = performance.now();
@@ -178,28 +220,37 @@
 
   // ===== Spielstand =====
 
+  function emptyTotals() {
+    return { revenue: 0, fuel: 0, fixed: 0, rent: 0, buy: 0, sell: 0, whBuy: 0, whSell: 0 };
+  }
+
   function createNewGame() {
     const game = {
       version: SAVE_VERSION,
-      balance: 2000, revenue: 0, costs: 0,
-      vehicleSpend: 0, vehicleSales: 0,
+      balance: 2000,
+      totals: emptyTotals(),
+      ledger: [], dayStats: {}, lastChargedDay: 0,
       stats: { completed: 0, expired: 0 },
       clock: { minutes: START_MINUTES, speed: 0 },
       nextOrderNumber: 1001, nextOrderAt: 0, nextVehicleNumber: 2,
-      selectedCity: "München", selectedVehicleId: "van-01",
+      selectedCity: START_CITY, selectedVehicleId: "van-01",
       vehicles: [
-        newVehicle("van-01", "van", "Transporter 01", "München", 0),
-        newVehicle("truck-01", "truck", "Lkw 01", "München", 0)
+        newVehicle("van-01", "van", "Transporter 01", START_CITY, 0),
+        newVehicle("truck-01", "truck", "Lkw 01", START_CITY, 0)
       ],
-      warehouse: { city: WAREHOUSE_CITY, capacity: START_WAREHOUSE_CAPACITY },
+      warehouses: [newWarehouse(WAREHOUSE_CITY, 1, 0)],
       orders: []
     };
-    // Zum Start: zwei normale Aufträge ab München (zum Kombinieren), Rest zufällig
-    game.orders.push(generateOrder(game, { from: "München", special: false }));
-    game.orders.push(generateOrder(game, { from: "München", special: false }));
+    // Zum Start: zwei normale Aufträge ab dem Startort (zum Kombinieren), Rest zufällig
+    game.orders.push(generateOrder(game, { from: START_CITY, special: false }));
+    game.orders.push(generateOrder(game, { from: START_CITY, special: false }));
     for (let i = 2; i < START_OFFERS; i++) game.orders.push(generateOrder(game));
     scheduleNextOrder(game);
     return game;
+  }
+
+  function newWarehouse(city, level, invested) {
+    return { city, level, capacity: level * WAREHOUSE_STEP_CAPACITY, invested };
   }
 
   function newVehicle(id, type, name, city, boughtAt) {
@@ -211,11 +262,19 @@
     const errors = [];
     const isNum = Number.isFinite;
     if (!data || typeof data !== "object") return ["Kein Objekt"];
-    if (!isNum(data.balance) || !isNum(data.revenue) || !isNum(data.costs)) errors.push("Finanzwerte ungültig");
+    if (!isNum(data.balance) || !data.totals || Object.keys(CATEGORIES).some((k) => !isNum(data.totals[k]))) errors.push("Finanzwerte ungültig");
+    if (!Array.isArray(data.ledger) || !data.dayStats || typeof data.dayStats !== "object" || !isNum(data.lastChargedDay)) errors.push("Buchungsdaten ungültig");
     if (!data.clock || !isNum(data.clock.minutes) || data.clock.minutes < 0) errors.push("Spielzeit ungültig");
     if (!isNum(data.nextOrderNumber) || !isNum(data.nextOrderAt)) errors.push("Auftragsgenerator ungültig");
-    if (!isNum(data.vehicleSpend) || !isNum(data.vehicleSales) || !isNum(data.nextVehicleNumber)) errors.push("Fahrzeugdaten ungültig");
-    if (!data.warehouse || !cities.includes(data.warehouse.city) || !isNum(data.warehouse.capacity)) errors.push("Lager ungültig");
+    if (!isNum(data.nextVehicleNumber)) errors.push("Fahrzeugdaten ungültig");
+    if (!Array.isArray(data.warehouses) || data.warehouses.length === 0) return errors.concat("Keine Lager");
+    const whCities = new Set();
+    data.warehouses.forEach((w) => {
+      if (!w || !cities.includes(w.city) || whCities.has(w.city)) errors.push(`Lager ${w?.city}`);
+      else whCities.add(w.city);
+      if (!isNum(w?.level) || w.level < 1 || w.level > WAREHOUSE_MAX_LEVEL || !isNum(w?.capacity) || !isNum(w?.invested)) errors.push(`Lagerdaten ${w?.city}`);
+    });
+    if (!whCities.has(WAREHOUSE_CITY)) errors.push("Hauptlager fehlt");
     if (!Array.isArray(data.vehicles) || data.vehicles.length === 0) return errors.concat("Keine Fahrzeuge");
     if (!Array.isArray(data.orders)) return errors.concat("Keine Aufträge");
     const vehicleIds = new Set();
@@ -230,9 +289,10 @@
         if (!t || !cities.includes(t.from) || !cities.includes(t.to) || !isNum(t.departAt) || !isNum(t.arriveAt)) errors.push(`Fahrt ${v.id}`);
       }
       if (v?.status === "handling" && !isNum(v.busyUntil)) errors.push(`Ladevorgang ${v.id}`);
+      if (typeof v?.name !== "string" || !v.name.trim()) errors.push(`Name ${v?.id}`);
       if (!isNum(v?.purchasePrice) || !isNum(v?.boughtAt)) errors.push(`Kaufdaten ${v?.id}`);
     });
-    let stored = 0;
+    const stored = {};
     data.orders.forEach((order) => {
       if (!order || typeof order.id !== "string" || !Array.isArray(order.pallets) || order.pallets.length === 0) { errors.push("Auftrag ungültig"); return; }
       if (!Array.isArray(order.stops) || order.stops.length === 0 || order.stops.some((s) => !cities.includes(s?.city))) errors.push(`Abholorte ${order.id}`);
@@ -241,10 +301,13 @@
         if (!PALLET_STATUSES.includes(p?.status)) errors.push(`Palette ${p?.id}`);
         if (!cities.includes(p?.from) || !cities.includes(p?.city)) errors.push(`Palettenort ${p?.id}`);
         if (p?.status === "vehicle" && !vehicleIds.has(p.vehicleId)) errors.push(`Palette ${p.id} ohne Fahrzeug`);
-        if (p?.status === "warehouse") stored++;
+        if (p?.status === "warehouse") {
+          if (!whCities.has(p.city)) errors.push(`Palette ${p.id} in unbekanntem Lager`);
+          stored[p.city] = (stored[p.city] || 0) + 1;
+        }
       });
     });
-    if (data.warehouse && stored > data.warehouse.capacity) errors.push("Lager überfüllt");
+    data.warehouses.forEach((w) => { if ((stored[w.city] || 0) > w.capacity) errors.push(`Lager ${w.city} überfüllt`); });
     return errors;
   }
 
@@ -320,6 +383,52 @@
     return data;
   }
 
+  // V0.4/V0.41 → V0.5: Summen in "totals" zusammenführen, Buchungsjournal und Tagesauswertung anlegen.
+  // Laufende Kosten werden ab dem aktuellen Spieltag berechnet (keine Nachberechnung).
+  function migrateV6toV7(data) {
+    data.version = 7;
+    data.totals = { revenue: data.revenue || 0, fuel: data.costs || 0, fixed: 0, rent: 0, buy: data.vehicleSpend || 0, sell: data.vehicleSales || 0 };
+    delete data.revenue; delete data.costs; delete data.vehicleSpend; delete data.vehicleSales;
+    data.ledger = [];
+    data.dayStats = {};
+    data.lastChargedDay = Math.floor((data.clock?.minutes ?? 0) / 1440);
+    return data;
+  }
+
+  // V0.5 → V0.6: ein Lager wird zur Lagerliste; Ausbaustufe aus der Kapazität ableiten.
+  function migrateV7toV8(data) {
+    data.version = 8;
+    const old = data.warehouse || { city: WAREHOUSE_CITY, capacity: START_WAREHOUSE_CAPACITY };
+    const level = Math.min(WAREHOUSE_MAX_LEVEL, Math.max(1, Math.ceil((old.capacity || 0) / WAREHOUSE_STEP_CAPACITY)));
+    data.warehouses = [{ city: old.city, level, capacity: Math.max(old.capacity || 0, level * WAREHOUSE_STEP_CAPACITY), invested: 0 }];
+    delete data.warehouse;
+    if (data.totals) { data.totals.whBuy = data.totals.whBuy || 0; data.totals.whSell = data.totals.whSell || 0; }
+    return data;
+  }
+
+  // Bringt einen Spielstand beliebiger älterer Version auf den aktuellen Stand und prüft ihn.
+  // Wird beim Laden aus dem Browser-Speicher UND beim Import einer Datei verwendet.
+  function upgradeSave(data) {
+    const from = data?.version;
+    if (!Number.isInteger(from)) throw new Error("Keine Versionsangabe im Spielstand");
+    if (from > SAVE_VERSION) throw new Error(`Der Spielstand stammt aus einer neueren Spielversion (${SAVE_VERSION_LABELS[from] || `Format ${from}`}). Bitte das Spiel aktualisieren.`);
+    if (data.version === 1) data = migrateV1toV2(data);
+    if (data.version === 2) data = migrateV2toV3(data);
+    if (data.version === 3) data = migrateV3toV4(data);
+    if (data.version === 4) data = migrateV4toV5(data);
+    if (data.version === 5) data = migrateV5toV6(data);
+    if (data.version === 6) data = migrateV6toV7(data);
+    if (data.version === 7) data = migrateV7toV8(data);
+    if (data.version !== SAVE_VERSION) throw new Error(`Unbekannte Version ${data.version}`);
+    if (!data.stats) data.stats = { completed: 0, expired: 0 };
+    const errors = validateState(data);
+    if (errors.length) throw new Error(`Spielstand fehlerhaft: ${errors.slice(0, 3).join("; ")}`);
+    const movedFrom = data.movedWarehouseFrom || null;
+    delete data.movedWarehouseFrom;
+    data.clock.speed = 0;
+    return { data, from, movedFrom };
+  }
+
   function loadState() {
     let raw = null;
     let key = SAVE_KEY;
@@ -330,23 +439,12 @@
         if (!key) return null;
         raw = localStorage.getItem(key);
       }
-      let data = JSON.parse(raw);
-      const from = data?.version;
-      if (data?.version === 1) data = migrateV1toV2(data);
-      if (data?.version === 2) data = migrateV2toV3(data);
-      if (data?.version === 3) data = migrateV3toV4(data);
-      if (data?.version === 4) data = migrateV4toV5(data);
-      if (data?.version === 5) data = migrateV5toV6(data);
-      if (data?.version !== SAVE_VERSION) throw new Error(`Unbekannte Version ${data?.version}`);
-      if (!data.stats) data.stats = { completed: 0, expired: 0 };
-      const errors = validateState(data);
-      if (errors.length) throw new Error(errors.slice(0, 3).join("; "));
+      const { data, from, movedFrom } = upgradeSave(JSON.parse(raw));
       if (from !== SAVE_VERSION) {
-        const label = { 1: "V0.1", 2: "V0.2", 3: "V0.3", 4: "V0.31", 5: "V0.32" }[from] || "älterer Version";
-        const moved = data.movedWarehouseFrom ? ` Das Lager ist von ${data.movedWarehouseFrom} nach ${WAREHOUSE_CITY} umgezogen.` : "";
-        loadNotice = `Spielstand aus ${label} übernommen.${moved} Neu: Fahrzeuge kaufen und verkaufen im Fuhrpark.`;
+        const label = SAVE_VERSION_LABELS[from] || "älterer Version";
+        const moved = movedFrom ? ` Das Lager ist von ${movedFrom} nach ${WAREHOUSE_CITY} umgezogen.` : "";
+        loadNotice = `Spielstand aus ${label} übernommen.${moved} Neu: Spielstand exportieren und importieren (Finanzen).`;
       }
-      delete data.movedWarehouseFrom;
       return data;
     } catch (error) {
       console.error("Spielstand fehlerhaft:", error);
@@ -382,13 +480,20 @@
   function palletsOnVehicle(vehicleId) {
     return state.orders.flatMap((o) => o.pallets.filter((p) => p.status === "vehicle" && p.vehicleId === vehicleId));
   }
-  function palletsInWarehouse() {
-    return state.orders.flatMap((o) => o.pallets.filter((p) => p.status === "warehouse"));
+  function warehouseAt(city) { return state.warehouses.find((w) => w.city === city) || null; }
+  // Paletten in einem bestimmten Lager (city) oder in allen Lagern (ohne Argument)
+  function palletsInWarehouse(city) {
+    return state.orders.flatMap((o) => o.pallets.filter((p) => p.status === "warehouse" && (!city || p.city === city)));
   }
   function waitingAt(order, city) { return order.pallets.filter((p) => p.status === "waiting" && p.city === city); }
   function openStops(order) { return order.stops.filter((s) => waitingAt(order, s.city).length > 0); }
   function freeCapacity(vehicle) { return vehicleType(vehicle).capacity - palletsOnVehicle(vehicle.id).length; }
-  function warehouseFree() { return state.warehouse.capacity - palletsInWarehouse().length; }
+  function warehouseFree(city) {
+    const w = warehouseAt(city);
+    return w ? w.capacity - palletsInWarehouse(city).length : 0;
+  }
+  function warehouseRent(w) { return WAREHOUSE_BASE_RENT + (w.level - 1) * WAREHOUSE_RENT_PER_LEVEL; }
+  function upgradePrice(w) { return WAREHOUSE_UPGRADE_PRICE * w.level; }
 
   // Kürzeste Reihenfolge der Abholorte (bei max. 3 Stopps: alle Varianten probieren)
   function bestRouteKm(order) {
@@ -473,6 +578,61 @@
     vehicle.busyUntil = state.clock.minutes + palletCount * HANDLING_MINUTES_PER_PALLET;
   }
 
+  // ===== Buchungen und laufende Kosten =====
+
+  // Bucht einen Betrag (immer positiv übergeben, Vorzeichen kommt aus der Kategorie).
+  // options.day / options.t: für Buchungen, die einem bestimmten Tag/Zeitpunkt zugeordnet werden (Tagesabschluss).
+  function book(cat, amount, text, options = {}) {
+    if (!amount) return;
+    const signed = CATEGORIES[cat].sign * amount;
+    const t = options.t ?? state.clock.minutes;
+    const day = options.day ?? Math.floor(t / 1440);
+    state.balance += signed;
+    state.totals[cat] += amount;
+    const stats = state.dayStats[day] || (state.dayStats[day] = {});
+    stats[cat] = (stats[cat] || 0) + amount;
+    state.ledger.unshift({ t, cat, amount: signed, text });
+    if (state.ledger.length > LEDGER_MAX) state.ledger.length = LEDGER_MAX;
+    Object.keys(state.dayStats).forEach((k) => { if (Number(k) < day - DAY_STATS_KEEP) delete state.dayStats[k]; });
+  }
+
+  function dailyFixedCosts() {
+    const vehicles = state.vehicles.reduce((sum, v) => sum + vehicleType(v).dailyCost, 0);
+    const rent = state.warehouses.reduce((sum, w) => sum + warehouseRent(w), 0);
+    return { vehicles, rent, total: vehicles + rent };
+  }
+
+  function dayResult(day) {
+    const s = state.dayStats[day] || {};
+    const income = s.revenue || 0;
+    const expense = (s.fuel || 0) + (s.fixed || 0) + (s.rent || 0);
+    return { income, expense, net: income - expense };
+  }
+
+  // Tagesabschluss um 00:00: Fixkosten und Lagermiete für den abgelaufenen Tag abbuchen.
+  // Berechnet wird der Fuhrpark, der um 00:00 vorhanden ist (volle Tagespauschale).
+  function processDailyCosts() {
+    const today = Math.floor(state.clock.minutes / 1440);
+    const messages = [];
+    while (state.lastChargedDay < today) {
+      const d = state.lastChargedDay;
+      const costs = dailyFixedCosts();
+      const at = { day: d, t: (d + 1) * 1440 };
+      book("fixed", costs.vehicles, `Fixkosten Tag ${d + 1} · ${plural(state.vehicles.length, "Fahrzeug", "Fahrzeuge")}`, at);
+      book("rent", costs.rent, `Lagermiete Tag ${d + 1} · ${plural(state.warehouses.length, "Lager", "Lager")}`, at);
+      const result = dayResult(d);
+      messages.push(`Tagesabschluss Tag ${d + 1}: Ergebnis ${signedMoney(result.net)} (inkl. ${money(costs.total)} laufende Kosten).`);
+      state.lastChargedDay++;
+    }
+    if (messages.length && state.balance < 0) messages.push("Achtung: Kontostand im Minus!");
+    return messages;
+  }
+
+  function signedMoney(value) {
+    if (value === 0) return money(0);
+    return `${value > 0 ? "+" : "−"}${money(Math.abs(value))}`;
+  }
+
   // ===== Spielzeit =====
 
   function setSpeed(speed) {
@@ -491,13 +651,16 @@
 
     const messages = processVehicleEvents();
     const marketChanged = processMarket();
+    const dayMessages = processDailyCosts();
     // Automatische Pause: Ein Fahrzeug ist gerade fertig geworden und jetzt sind ALLE Fahrzeuge bereit.
+    // (Der Tagesabschluss allein löst keine Pause aus.)
     if (messages.length && state.vehicles.every(isIdle)) {
       state.clock.speed = 0;
       messages.push("Alle Fahrzeuge sind bereit – Spiel pausiert.");
     }
-    if (messages.length) showMessage(messages.join(" "));
-    if (messages.length || marketChanged) {
+    const allMessages = [...dayMessages, ...messages];
+    if (allMessages.length) showMessage(allMessages.join(" "), dayMessages.length > 0 && state.balance < 0);
+    if (allMessages.length || marketChanged) {
       persist();
       render();
     } else {
@@ -558,8 +721,7 @@
     const now = state.clock.minutes;
     vehicle.trip = { from: vehicle.city, to: destination, departAt: now, arriveAt: now + travelMinutes(vehicle, vehicle.city, destination), distance };
     vehicle.status = "driving";
-    state.balance -= cost;
-    state.costs += cost;
+    book("fuel", cost, `${vehicle.name}: ${vehicle.city} → ${destination} (${distance} km)`);
     showMessage(`${vehicle.name} fährt nach ${destination} (${distance} km, ${money(cost)}, Ankunft ${formatClock(vehicle.trip.arriveAt).split("· ")[1]}).${pausedHint()}`);
     return true;
   }
@@ -591,8 +753,7 @@
     cargo.forEach((p) => { p.status = "delivered"; p.vehicleId = null; p.city = order.destination; });
     startHandling(vehicle, cargo.length);
     if (order.pallets.every((p) => p.status === "delivered")) {
-      state.balance += order.reward;
-      state.revenue += order.reward;
+      book("revenue", order.reward, `${order.id} zugestellt (${routeTitle(order)})`);
       state.stats.completed++;
       state.orders = state.orders.filter((o) => o.id !== order.id);
       showMessage(`${order.id} vollständig zugestellt: +${money(order.reward)}.`);
@@ -605,26 +766,72 @@
 
   function storeInWarehouse(vehicle, orderId) {
     if (!requireIdle(vehicle)) return false;
-    if (vehicle.city !== state.warehouse.city) return fail(`Das Lager ist in ${state.warehouse.city}.`);
+    if (!warehouseAt(vehicle.city)) return fail(`In ${vehicle.city} gibt es kein eigenes Lager.`);
     const cargo = palletsOnVehicle(vehicle.id).filter((p) => orderIdOfPallet(p) === orderId);
-    const amount = Math.min(cargo.length, warehouseFree());
+    const amount = Math.min(cargo.length, warehouseFree(vehicle.city));
     if (amount <= 0) return fail("Nichts einzulagern oder Lager voll.");
-    cargo.slice(0, amount).forEach((p) => { p.status = "warehouse"; p.vehicleId = null; p.city = state.warehouse.city; });
+    cargo.slice(0, amount).forEach((p) => { p.status = "warehouse"; p.vehicleId = null; p.city = vehicle.city; });
     startHandling(vehicle, amount);
-    showMessage(`${plural(amount, "Palette", "Paletten")} aus ${orderId} werden eingelagert.${pausedHint()}`);
+    showMessage(`${plural(amount, "Palette", "Paletten")} aus ${orderId} werden im Lager ${vehicle.city} eingelagert.${pausedHint()}`);
     return true;
   }
 
   function takeFromWarehouse(vehicle, orderId) {
     if (!requireIdle(vehicle)) return false;
-    if (vehicle.city !== state.warehouse.city) return fail(`Das Lager ist in ${state.warehouse.city}.`);
+    if (!warehouseAt(vehicle.city)) return fail(`In ${vehicle.city} gibt es kein eigenes Lager.`);
     const order = getOrder(orderId);
-    const stored = order ? order.pallets.filter((p) => p.status === "warehouse") : [];
+    const stored = order ? order.pallets.filter((p) => p.status === "warehouse" && p.city === vehicle.city) : [];
     const amount = Math.min(stored.length, freeCapacity(vehicle));
     if (amount <= 0) return fail("Nichts auszulagern oder kein Platz frei.");
     stored.slice(0, amount).forEach((p) => { p.status = "vehicle"; p.vehicleId = vehicle.id; p.city = vehicle.city; });
     startHandling(vehicle, amount);
     showMessage(`${plural(amount, "Palette", "Paletten")} aus ${orderId} werden ausgelagert.${pausedHint()}`);
+    return true;
+  }
+
+  // ===== Lager bauen, ausbauen, auflösen =====
+
+  function buildWarehouse(city) {
+    if (!cities.includes(city)) return fail("Bitte eine Stadt wählen.");
+    if (warehouseAt(city)) return fail(`In ${city} gibt es schon ein Lager.`);
+    if (state.balance < WAREHOUSE_BUILD_PRICE) return fail(`Zu wenig Geld: ${money(WAREHOUSE_BUILD_PRICE)} benötigt.`);
+    if (!window.confirm(`Lager in ${city} für ${money(WAREHOUSE_BUILD_PRICE)} bauen? Miete: ${money(WAREHOUSE_BASE_RENT)} pro Tag.`)) return false;
+    state.warehouses.push(newWarehouse(city, 1, WAREHOUSE_BUILD_PRICE));
+    book("whBuy", WAREHOUSE_BUILD_PRICE, `Lager ${city} gebaut`);
+    showMessage(`Lager ${city} gebaut: ${WAREHOUSE_STEP_CAPACITY} Stellplätze, Miete ${money(WAREHOUSE_BASE_RENT)} pro Tag.`);
+    return true;
+  }
+
+  function upgradeWarehouse(city) {
+    const w = warehouseAt(city);
+    if (!w) return fail("Lager nicht gefunden.");
+    if (w.level >= WAREHOUSE_MAX_LEVEL) return fail(`Lager ${city} ist bereits voll ausgebaut.`);
+    const price = upgradePrice(w);
+    if (state.balance < price) return fail(`Zu wenig Geld: ${money(price)} benötigt.`);
+    w.level++;
+    w.capacity = w.level * WAREHOUSE_STEP_CAPACITY;
+    w.invested += price;
+    book("whBuy", price, `Lager ${city} auf Stufe ${w.level} ausgebaut`);
+    showMessage(`Lager ${city} ausgebaut: jetzt ${w.capacity} Stellplätze, Miete ${money(warehouseRent(w))} pro Tag.`);
+    return true;
+  }
+
+  function closeBlocker(w) {
+    if (w.city === WAREHOUSE_CITY) return "Das Hauptlager kann nicht aufgelöst werden.";
+    if (palletsInWarehouse(w.city).length) return "Erst alle Paletten auslagern.";
+    return null;
+  }
+
+  function closeWarehouse(city) {
+    const w = warehouseAt(city);
+    if (!w) return fail("Lager nicht gefunden.");
+    const blocker = closeBlocker(w);
+    if (blocker) return fail(blocker);
+    const refund = Math.round(w.invested * WAREHOUSE_REFUND / 10) * 10;
+    if (!window.confirm(`Lager ${city} auflösen? Du erhältst ${money(refund)} zurück, die Miete entfällt ab dem nächsten Tagesabschluss.`)) return false;
+    state.warehouses = state.warehouses.filter((x) => x.city !== city);
+    book("whSell", refund, `Lager ${city} aufgelöst`);
+    showMessage(`Lager ${city} aufgelöst: +${money(refund)}.`);
     return true;
   }
 
@@ -654,8 +861,7 @@
     let name = `${spec.name} ${String(n).padStart(2, "0")}`;
     while (state.vehicles.some((v) => v.name === name)) name = `${spec.name} ${String(++n).padStart(2, "0")}`;
     state.vehicles.push(newVehicle(id, type, name, WAREHOUSE_CITY, state.clock.minutes));
-    state.balance -= spec.price;
-    state.vehicleSpend += spec.price;
+    book("buy", spec.price, `${name} gekauft`);
     selectedVehicleId = id;
     selectedCity = WAREHOUSE_CITY;
     showMessage(`${name} gekauft für ${money(spec.price)}. Das Fahrzeug steht bereit in ${WAREHOUSE_CITY}.`);
@@ -670,14 +876,46 @@
     const value = resaleValue(vehicle);
     if (!window.confirm(`${vehicle.name} für ${money(value)} verkaufen?`)) return false;
     state.vehicles = state.vehicles.filter((v) => v.id !== id);
-    state.balance += value;
-    state.vehicleSales += value;
+    book("sell", value, `${vehicle.name} verkauft`);
     if (selectedVehicleId === id) selectedVehicleId = state.vehicles[0].id;
     showMessage(`${vehicle.name} verkauft: +${money(value)}.`);
     return true;
   }
 
-  // Nur Aktionen, die das Fahrzeug JETZT ausführen kann. Mengen: immer so viel wie möglich.
+  // ===== Fahrzeuge umbenennen =====
+  function cleanName(value) {
+    return String(value).replace(/\s+/g, " ").trim().slice(0, MAX_NAME_LENGTH);
+  }
+  function renameVehicle(id, value) {
+    const vehicle = state.vehicles.find((v) => v.id === id);
+    if (!vehicle) return fail("Fahrzeug nicht gefunden.");
+    const name = cleanName(value);
+    if (!name) return fail("Bitte einen Namen eingeben.");
+    if (name === vehicle.name) { renamingVehicleId = null; render(); return false; }
+    if (state.vehicles.some((v) => v.id !== id && v.name.toLowerCase() === name.toLowerCase())) {
+      return fail(`Den Namen „${name}“ gibt es schon.`);
+    }
+    const old = vehicle.name;
+    vehicle.name = name;
+    renamingVehicleId = null;
+    showMessage(`${old} heißt jetzt ${name}.`);
+    return true;
+  }
+  function startRename(id) {
+    renamingVehicleId = id;
+    renderFleet();
+    const input = $("rename-input");
+    if (input) { input.focus(); input.select(); }
+  }
+  function cancelRename() {
+    renamingVehicleId = null;
+    renderFleet();
+  }
+  function submitRename() {
+    const input = $("rename-input");
+    if (input && renamingVehicleId) mutate(() => renameVehicle(renamingVehicleId, input.value));
+  }
+    // Nur Aktionen, die das Fahrzeug JETZT ausführen kann. Mengen: immer so viel wie möglich.
   function availableActions(vehicle) {
     if (!isIdle(vehicle)) return [];
     const city = vehicle.city;
@@ -701,8 +939,8 @@
       });
     }
 
-    if (city === state.warehouse.city) {
-      const whFree = warehouseFree();
+    if (warehouseAt(city)) {
+      const whFree = warehouseFree(city);
       if (whFree > 0) {
         cargoGroups.filter((g) => g.order.destination !== city).forEach(({ order, pallets }) => {
           const amount = Math.min(pallets.length, whFree);
@@ -710,7 +948,7 @@
         });
       }
       if (free > 0) {
-        groupByOrder(palletsInWarehouse()).forEach(({ order, pallets }) => {
+        groupByOrder(palletsInWarehouse(city)).forEach(({ order, pallets }) => {
           const amount = Math.min(pallets.length, free);
           actions.push({ style: "button-secondary", label: `Auslagern ${order.id}`, sub: `${amount} Pal. → ${order.destination}`, run: () => takeFromWarehouse(vehicle, order.id) });
         });
@@ -737,8 +975,10 @@
         const mine = cargoGroups.some((g) => g.order.id === o.id);
         tags.push({ cls: mine ? "amber" : "blue", text: `${mine ? "Weiter " : "Abholung "}${o.id} · ${waiting} Pal.` });
       });
-      if (city === state.warehouse.city) {
-        tags.push({ cls: "", text: `Lager · ${palletsInWarehouse().length}/${state.warehouse.capacity}` });
+      const wh = warehouseAt(city);
+      if (wh) {
+        const storedHere = palletsInWarehouse(city).length;
+        tags.push({ cls: storedHere ? "amber" : "", text: `Lager · ${storedHere}/${wh.capacity}` });
       }
       const cost = tripCost(vehicle, vehicle.city, city);
       const score = (tags.some((t) => t.cls === "green") ? 100 : 0) + (tags.some((t) => t.cls === "amber") ? 50 : 0) + tags.filter((t) => t.cls === "blue").length;
@@ -759,6 +999,7 @@
     renderWarehouse();
     renderFleet();
     renderFinance();
+    renderSaveTools();
     renderDock();
     if (sheetOpen) renderSheet();
   }
@@ -806,7 +1047,11 @@
     badge.textContent = String(count);
   }
 
-  function renderHeader() { $("header-balance").textContent = money(state.balance); }
+  function renderHeader() {
+    const node = $("header-balance");
+    node.textContent = money(state.balance);
+    node.classList.toggle("is-negative", state.balance < 0);
+  }
 
   function progressMarkup(vehicle) {
     const progress = vehicleProgress(vehicle);
@@ -876,7 +1121,7 @@
       node.classList.toggle("is-selected", on);
       node.classList.toggle("has-pickup", state.orders.some((o) => waitingAt(o, city).length > 0));
       node.classList.toggle("is-target", targets.has(city));
-      node.classList.toggle("is-warehouse", city === state.warehouse.city);
+      node.classList.toggle("is-warehouse", Boolean(warehouseAt(city)));
       node.setAttribute("aria-pressed", String(on));
     });
     // Gestrichelte Linie für fahrende Fahrzeuge
@@ -937,7 +1182,7 @@
 
     $("city-info").innerHTML = `
       <div class="card city-info">
-        <h2>${escapeHtml(city)}${city === state.warehouse.city ? `<span class="tag amber">Lager ${palletsInWarehouse().length}/${state.warehouse.capacity}</span>` : ""}</h2>
+        <h2>${escapeHtml(city)}${warehouseAt(city) ? `<span class="tag amber">Lager ${palletsInWarehouse(city).length}/${warehouseAt(city).capacity}</span>` : ""}</h2>
         ${driveButton}
         <div class="city-section"><h3>Fahrzeuge hier</h3>${here.length ? here.map((v) => `<div class="row"><span>${escapeHtml(v.name)}</span>${statusTag(v)}</div>`).join("") : '<div class="empty">Keine</div>'}</div>
         <div class="city-section"><h3>Abholung hier</h3>${pickups.length ? pickups.map((o) => line(o, `${waitingAt(o, city).length} Pal. → ${escapeHtml(o.destination)}`)).join("") : '<div class="empty">Keine</div>'}</div>
@@ -1018,27 +1263,84 @@
   }
 
   function renderWarehouse() {
-    const stored = palletsInWarehouse();
-    const groups = groupByOrder(stored);
+    const previousChoice = $("build-city")?.value;
+    const totalStored = palletsInWarehouse().length;
+    const totalCap = state.warehouses.reduce((s, w) => s + w.capacity, 0);
+    const totalRent = state.warehouses.reduce((s, w) => s + warehouseRent(w), 0);
+
+    const cards = state.warehouses.map((w) => {
+      const stored = palletsInWarehouse(w.city);
+      const groups = groupByOrder(stored);
+      const here = state.vehicles.filter((v) => isIdle(v) && v.city === w.city);
+      const main = w.city === WAREHOUSE_CITY;
+      let upgrade;
+      if (w.level >= WAREHOUSE_MAX_LEVEL) upgrade = '<p class="sell-hint">Voll ausgebaut.</p>';
+      else {
+        const price = upgradePrice(w);
+        const missing = price - state.balance;
+        upgrade = `<button class="button ${missing > 0 ? "button-secondary" : "button-primary"} button-block" type="button" data-upgrade-warehouse="${escapeHtml(w.city)}" ${missing > 0 ? "disabled" : ""}>
+          Ausbauen auf ${w.capacity + WAREHOUSE_STEP_CAPACITY} Stellplätze · ${money(price)}
+          <small>${missing > 0 ? `fehlen ${money(missing)}` : `Miete danach ${money(warehouseRent(w) + WAREHOUSE_RENT_PER_LEVEL)} / Tag`}</small></button>`;
+      }
+      const blocker = closeBlocker(w);
+      const close = main ? "" : blocker
+        ? `<p class="sell-hint">Auflösen: ${escapeHtml(blocker)}</p>`
+        : `<button class="button button-danger button-block" type="button" data-close-warehouse="${escapeHtml(w.city)}">Lager auflösen<small>Rückerstattung ${money(Math.round(w.invested * WAREHOUSE_REFUND / 10) * 10)}</small></button>`;
+      return `<article class="card warehouse-card ${main ? "is-main" : ""}">
+        <div class="vehicle-head">
+          <span><span class="vehicle-name">Lager ${escapeHtml(w.city)}</span>
+          <span class="vehicle-sub">Stufe ${w.level}/${WAREHOUSE_MAX_LEVEL} · Miete ${money(warehouseRent(w))} / Tag</span></span>
+          ${main ? '<span class="tag special">Hauptlager</span>' : ""}
+        </div>
+        <div class="row"><span>Belegung</span><strong>${stored.length} / ${w.capacity} Paletten</strong></div>
+        <div class="bar"><span style="width:${Math.min(100, stored.length / w.capacity * 100)}%"></span></div>
+        ${groups.length ? `<div class="cargo-list">${groups.map(({ order, pallets }) =>
+          `<div class="cargo-item"><span>${order.id} → ${escapeHtml(order.destination)}</span><strong>${pallets.length} Pal.</strong></div>`).join("")}</div>` : '<div class="empty">Leer.</div>'}
+        <div class="row"><span>Fahrzeuge vor Ort</span><strong>${here.length ? here.map((v) => escapeHtml(v.name)).join(", ") : "keine"}</strong></div>
+        ${upgrade}
+        ${close}
+      </article>`;
+    }).join("");
+
+    const free = cities.filter((c) => !warehouseAt(c));
+    const missing = WAREHOUSE_BUILD_PRICE - state.balance;
+    const build = free.length ? `
+      <div class="card">
+        <h2>Neues Lager bauen</h2>
+        <p class="hint">${money(WAREHOUSE_BUILD_PRICE)} einmalig · ${WAREHOUSE_STEP_CAPACITY} Stellplätze · Miete ${money(WAREHOUSE_BASE_RENT)} pro Tag. Ein zusätzliches Lager lohnt sich als Umschlagpunkt in einer Region mit vielen Aufträgen.</p>
+        <label class="field-label" for="build-city">Standort</label>
+        <select id="build-city" class="select">${free.map((c) => {
+          const pickups = state.orders.filter((o) => waitingAt(o, c).length).length;
+          return `<option value="${escapeHtml(c)}">${escapeHtml(c)} · ${distances[WAREHOUSE_CITY][c]} km von ${WAREHOUSE_CITY}${pickups ? ` · ${pickups} Abholung${pickups === 1 ? "" : "en"}` : ""}</option>`;
+        }).join("")}</select>
+        <button class="button ${missing > 0 ? "button-secondary" : "button-primary"} button-block" type="button" data-build-warehouse ${missing > 0 ? "disabled" : ""}>
+          Lager bauen · ${money(WAREHOUSE_BUILD_PRICE)}<small>${missing > 0 ? `fehlen ${money(missing)}` : "Miete ab dem nächsten Tagesabschluss"}</small></button>
+      </div>` : "";
+
     $("warehouse-details").innerHTML = `
-      <div class="card">
-        <h2>Lager ${escapeHtml(state.warehouse.city)}</h2>
-        <div class="row"><span>Belegung</span><strong>${stored.length} / ${state.warehouse.capacity} Paletten</strong></div>
-        <div class="bar"><span style="width:${Math.min(100, stored.length / state.warehouse.capacity * 100)}%"></span></div>
+      <div class="card finance-grid">
+        <div><span>Lager</span><strong>${state.warehouses.length}</strong></div>
+        <div><span>Belegung gesamt</span><strong>${totalStored} / ${totalCap}</strong></div>
+        <div><span>Miete gesamt</span><strong class="negative">${money(totalRent)}<small> / Tag</small></strong></div>
       </div>
-      <div class="card">
-        <h2>Bestand</h2>
-        ${groups.length ? groups.map(({ order, pallets }) => `<div class="row"><span>${order.id} · Ziel ${escapeHtml(order.destination)}</span><strong>${plural(pallets.length, "Palette", "Paletten")}</strong></div>`).join("") : '<div class="empty">Das Lager ist leer.</div>'}
-      </div>
-      <p class="hint">Ein- und Auslagern geht über die Dispo-Leiste, wenn ein Fahrzeug in ${escapeHtml(state.warehouse.city)} steht.</p>`;
+      ${cards}
+      ${build}
+      <p class="hint">Ein- und Auslagern geht über die Dispo-Leiste, wenn ein Fahrzeug an einem deiner Lager steht. So kannst du Ware zwischen Fahrzeugen umschlagen.</p>`;
+    const select = $("build-city");
+    if (select && previousChoice && free.includes(previousChoice)) select.value = previousChoice;
   }
 
   function renderFleet() {
+    // Laufende Namenseingabe über das Neuzeichnen retten (z. B. wenn währenddessen ein Fahrzeug ankommt)
+    const openInput = $("rename-input");
+    const draft = openInput ? { value: openInput.value, focused: document.activeElement === openInput,
+      start: openInput.selectionStart, end: openInput.selectionEnd } : null;
     const shop = Object.entries(vehicleTypes).map(([type, spec]) => {
       const missing = spec.price - state.balance;
       return `<div class="shop-item">
         <div class="shop-info"><strong>${spec.label}</strong>
-          <span>${spec.capacity} Paletten · ${spec.speedKmh} km/h · ${String(spec.costPerKm).replace(".", ",")} €/km</span></div>
+          <span>${spec.capacity} Paletten · ${spec.speedKmh} km/h · ${String(spec.costPerKm).replace(".", ",")} €/km</span>
+          <span>Fixkosten ${money(spec.dailyCost)} / Tag</span></div>
         <button class="button ${missing > 0 ? "button-secondary" : "button-primary"}" type="button" data-buy-vehicle="${type}" ${missing > 0 ? "disabled" : ""}>
           ${money(spec.price)}<small>${missing > 0 ? `fehlen ${money(missing)}` : "kaufen"}</small></button>
       </div>`;
@@ -1053,7 +1355,19 @@
         ? `<p class="sell-hint">Verkauf: ${escapeHtml(blocker)}</p>`
         : `<button class="button button-danger button-block" type="button" data-sell-vehicle="${escapeHtml(v.id)}">Verkaufen<small>Erlös ${money(resaleValue(v))}</small></button>`;
       return `<article class="card vehicle-card ${v.id === selectedVehicleId ? "is-selected" : ""}" data-select-vehicle="${escapeHtml(v.id)}" aria-label="${escapeHtml(v.name)}">
-        <div class="vehicle-head"><span><span class="vehicle-name">${escapeHtml(v.name)}</span><br><span class="vehicle-sub">${type.label} · ${type.capacity} Pal. · ${type.speedKmh} km/h · ${String(type.costPerKm).replace(".", ",")} €/km</span></span>${statusTag(v)}</div>
+        ${v.id === renamingVehicleId ? `
+        <form class="rename-form" data-rename-form="${escapeHtml(v.id)}">
+          <label class="rename-label" for="rename-input">Name von ${escapeHtml(v.name)}</label>
+          <input id="rename-input" class="rename-input" type="text" value="${escapeHtml(v.name)}" maxlength="${MAX_NAME_LENGTH}" autocomplete="off" enterkeyhint="done">
+          <div class="rename-actions">
+            <button class="button button-secondary" type="button" data-rename-cancel>Abbrechen</button>
+            <button class="button button-primary" type="submit">Speichern</button>
+          </div>
+        </form>
+        <div class="vehicle-head"><span class="vehicle-sub">${type.label} · ${type.capacity} Pal. · ${type.speedKmh} km/h · ${String(type.costPerKm).replace(".", ",")} €/km</span>${statusTag(v)}</div>` : `
+        <div class="vehicle-head"><span><span class="vehicle-name-row"><span class="vehicle-name">${escapeHtml(v.name)}</span>
+          <button class="rename-button" type="button" data-rename-vehicle="${escapeHtml(v.id)}" aria-label="${escapeHtml(v.name)} umbenennen" title="Umbenennen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg></button></span>
+          <span class="vehicle-sub">${type.label} · ${type.capacity} Pal. · ${type.speedKmh} km/h · ${String(type.costPerKm).replace(".", ",")} €/km</span></span>${statusTag(v)}</div>`}
         ${progressMarkup(v)}
         <div class="row"><span>Standort</span><strong>${v.status === "driving" ? "unterwegs" : escapeHtml(v.city)}</strong></div>
         <div class="row"><span>Beladung</span><strong>${loaded.length} / ${type.capacity} Paletten</strong></div>
@@ -1062,6 +1376,7 @@
           const rest = openStops(g.order).map((s) => s.city);
           return `<div class="cargo-item"><span>${g.order.id} → ${escapeHtml(g.order.destination)}${rest.length ? ` · noch ${escapeHtml(rest.join(", "))}` : ""}</span><strong>${g.pallets.length} Pal.</strong></div>`;
         }).join("")}</div>` : ""}
+        <div class="row"><span>Fixkosten</span><strong>${money(type.dailyCost)} / Tag</strong></div>
         <div class="row"><span>Aktueller Wert</span><strong>${money(resaleValue(v))}</strong></div>
         ${sell}
       </article>`;
@@ -1075,19 +1390,100 @@
       </div>
       <div class="view-head"><h2 class="sub-title">Deine Fahrzeuge</h2><span class="pill">${state.vehicles.length}</span></div>
       ${cards}`;
+    const newInput = $("rename-input");
+    if (draft && newInput) {
+      newInput.value = draft.value;
+      if (draft.focused) { newInput.focus(); newInput.setSelectionRange(draft.start, draft.end); }
+    }
   }
 
   function renderFinance() {
-    $("total-revenue").textContent = money(state.revenue);
-    $("total-costs").textContent = money(state.costs);
-    const profit = state.revenue - state.costs;
-    const node = $("total-profit");
-    node.textContent = money(profit);
-    node.className = profit >= 0 ? "positive" : "negative";
-    $("completed-count").textContent = String(state.stats.completed);
-    $("vehicle-spend").textContent = money(state.vehicleSpend);
-    $("vehicle-sales").textContent = money(state.vehicleSales);
-    $("fleet-value").textContent = money(state.vehicles.reduce((sum, v) => sum + resaleValue(v), 0));
+    const t = state.totals;
+    const now = state.clock.minutes;
+    const today = Math.floor(now / 1440);
+    const daily = dailyFixedCosts();
+    const operating = t.revenue - t.fuel - t.fixed - t.rent;
+    const fleetValue = state.vehicles.reduce((sum, v) => sum + resaleValue(v), 0);
+    const cls = (v) => (v < 0 ? "negative" : v > 0 ? "positive" : "");
+    const minus = (v) => (v ? `−${money(v)}` : money(0));
+    const row = (label, value, c = "") => `<div class="row"><span>${label}</span><strong class="${c}">${value}</strong></div>`;
+
+    // Laufende Kosten pro Tag
+    const typeRows = Object.entries(vehicleTypes).map(([type, spec]) => {
+      const n = state.vehicles.filter((v) => v.type === type).length;
+      return n ? row(`${n} × ${spec.name} à ${money(spec.dailyCost)}`, money(n * spec.dailyCost)) : "";
+    }).join("");
+
+    // Tagesauswertung der letzten 7 Tage
+    const days = [];
+    for (let d = Math.max(0, today - 6); d <= today; d++) days.push({ d, ...dayResult(d) });
+    const max = Math.max(1, ...days.map((x) => Math.max(x.income, x.expense)));
+    const chart = days.map((x) => `
+      <div class="day-row ${x.d === today ? "is-today" : ""}">
+        <span class="day-label">Tag ${x.d + 1}${x.d === today ? "<small>läuft</small>" : ""}</span>
+        <span class="day-bars" aria-label="Einnahmen ${money(x.income)}, Ausgaben ${money(x.expense)}">
+          <span class="day-bar income"><span style="width:${(x.income / max * 100).toFixed(1)}%"></span></span>
+          <span class="day-bar expense"><span style="width:${(x.expense / max * 100).toFixed(1)}%"></span></span>
+        </span>
+        <span class="day-net ${cls(x.net)}">${signedMoney(x.net)}</span>
+      </div>`).join("");
+
+    const ledger = state.ledger.slice(0, 15).map((e) => `
+      <div class="ledger-item">
+        <span class="ledger-main"><strong>${escapeHtml(e.text)}</strong><span>${formatClock(e.t)} · ${CATEGORIES[e.cat]?.label || ""}</span></span>
+        <span class="ledger-amount ${cls(e.amount)}">${signedMoney(e.amount)}</span>
+      </div>`).join("");
+
+    const warning = state.balance < 0 ? `
+      <div class="card warning-card">
+        <strong>Kontostand im Minus</strong>
+        <p>Neue Fahrten sind erst wieder möglich, wenn genug Guthaben vorhanden ist. Zustellen, Ein- und Auslagern geht weiterhin. Notfalls kannst du im Fuhrpark ein Fahrzeug verkaufen.</p>
+      </div>` : "";
+
+    $("finance-details").innerHTML = `
+      <div class="card finance-grid">
+        <div><span>Kontostand</span><strong class="${state.balance < 0 ? "negative" : ""}">${money(state.balance)}</strong></div>
+        <div><span>Betriebsergebnis</span><strong class="${cls(operating)}">${signedMoney(operating)}</strong></div>
+        <div><span>Heute bisher</span><strong class="${cls(dayResult(today).net)}">${signedMoney(dayResult(today).net)}</strong></div>
+        <div><span>Laufende Kosten</span><strong class="negative">${money(daily.total)}<small> / Tag</small></strong></div>
+      </div>
+      ${warning}
+      <div class="card">
+        <h2>Laufende Kosten pro Tag</h2>
+        ${typeRows}
+        ${state.warehouses.map((w) => row(`Lager ${escapeHtml(w.city)} (Stufe ${w.level})`, money(warehouseRent(w)))).join("")}
+        <div class="row total"><span>Summe</span><strong class="negative">${money(daily.total)}</strong></div>
+        <p class="cost-note">Abbuchung täglich um 00:00 – nächste in ${formatDuration((today + 1) * 1440 - now)}. Fahrtkosten werden direkt bei Abfahrt berechnet.</p>
+      </div>
+      <div class="card">
+        <h2>Letzte 7 Tage</h2>
+        <div class="chart-legend"><span><i class="legend-bar income"></i>Einnahmen</span><span><i class="legend-bar expense"></i>Ausgaben</span><span>Ergebnis</span></div>
+        <div class="day-chart">${chart}</div>
+        <p class="cost-note">Ohne Investitionen in Fahrzeuge und Lager. Beim laufenden Tag kommen die Fixkosten erst um 00:00 dazu.</p>
+      </div>
+      <div class="card">
+        <h2>Gesamt</h2>
+        ${row("Vergütungen", money(t.revenue), "positive")}
+        ${row("Fahrtkosten", minus(t.fuel), "negative")}
+        ${row("Fixkosten Fahrzeuge", minus(t.fixed), "negative")}
+        ${row("Lagermiete", minus(t.rent), "negative")}
+        <div class="row total"><span>Betriebsergebnis</span><strong class="${cls(operating)}">${signedMoney(operating)}</strong></div>
+        <div class="city-section"><h3>Investitionen</h3>
+          ${row("Fahrzeugkäufe", minus(t.buy), t.buy ? "negative" : "")}
+          ${row("Fahrzeugverkäufe", money(t.sell), t.sell ? "positive" : "")}
+          ${row("Lagerinvestitionen", minus(t.whBuy), t.whBuy ? "negative" : "")}
+          ${row("Lagerauflösungen", money(t.whSell), t.whSell ? "positive" : "")}
+          ${row("Aktueller Wert des Fuhrparks", money(fleetValue))}
+        </div>
+        <div class="city-section"><h3>Aufträge</h3>
+          ${row("Erledigt", String(state.stats.completed))}
+          ${row("Verfallene Angebote", String(state.stats.expired))}
+        </div>
+      </div>
+      <div class="card">
+        <h2>Letzte Buchungen</h2>
+        ${ledger || '<div class="empty">Noch keine Buchungen.</div>'}
+      </div>`;
   }
 
   function renderDock() {
@@ -1151,6 +1547,171 @@
       : `<p class="hint">Für keine Fahrt ist genug Geld vorhanden (${money(state.balance)}).</p>`;
   }
 
+  // ===== Spielstand exportieren / importieren =====
+
+  function saveSummary(data) {
+    return {
+      day: Math.floor(data.clock.minutes / 1440) + 1,
+      time: formatClock(data.clock.minutes),
+      balance: data.balance,
+      vehicles: data.vehicles.length,
+      warehouses: data.warehouses.length,
+      completed: data.stats?.completed ?? 0
+    };
+  }
+
+  function exportSave() {
+    persist();
+    const snapshot = JSON.parse(JSON.stringify(state));
+    snapshot.clock.speed = 0;
+    const now = new Date();
+    const file = {
+      format: EXPORT_FORMAT,
+      gameVersion: GAME_VERSION,
+      saveVersion: SAVE_VERSION,
+      exportedAt: now.toISOString(),
+      summary: saveSummary(snapshot),
+      state: snapshot
+    };
+    const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    const name = `logis-spielstand-tag${file.summary.day}-${date}.json`;
+    const blob = new Blob([JSON.stringify(file, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = name;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    showMessage(`Spielstand exportiert: ${name}`);
+  }
+
+  // Liest eine Exportdatei (oder einen rohen Spielstand) und prüft sie vollständig – ohne das laufende Spiel zu verändern.
+  function parseImport(text) {
+    let parsed;
+    try { parsed = JSON.parse(text); } catch (_) { throw new Error("Die Datei ist keine gültige Spielstand-Datei."); }
+    let data;
+    let exportedAt = null;
+    if (parsed && parsed.format === EXPORT_FORMAT) {
+      data = parsed.state;
+      exportedAt = parsed.exportedAt || null;
+    } else if (parsed && Number.isInteger(parsed.version) && Array.isArray(parsed.vehicles)) {
+      data = parsed; // roher Spielstand (z. B. aus dem Browser-Speicher kopiert)
+    } else {
+      throw new Error("Die Datei enthält keinen Spielstand dieses Spiels.");
+    }
+    const { data: upgraded, from } = upgradeSave(data);
+    return { data: upgraded, from, exportedAt, summary: saveSummary(upgraded) };
+  }
+
+  function handleImportFile(file) {
+    if (!file) return;
+    if (file.size > MAX_IMPORT_BYTES) { fail("Die Datei ist zu groß für einen Spielstand."); return; }
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        pendingImport = parseImport(String(reader.result));
+        pendingImport.fileName = file.name;
+        setSpeed(0);
+        renderSaveTools();
+        showMessage("Spielstand geprüft. Bitte unter Finanzen bestätigen.");
+        $("save-tools")?.scrollIntoView({ block: "nearest" });
+      } catch (error) {
+        pendingImport = null;
+        renderSaveTools();
+        fail(`Import nicht möglich: ${error.message}`);
+      }
+    };
+    reader.onerror = () => fail("Die Datei konnte nicht gelesen werden.");
+    reader.readAsText(file);
+  }
+
+  function applyImport() {
+    if (!pendingImport) return;
+    persist();
+    try { localStorage.setItem(PRE_IMPORT_KEY, JSON.stringify(state)); } catch (_) { /* Sicherung optional */ }
+    adoptState(pendingImport.data);
+    const from = pendingImport.from;
+    const label = SAVE_VERSION_LABELS[from] || "älterer Version";
+    const day = pendingImport.summary.day;
+    pendingImport = null;
+    persist();
+    render();
+    const origin = from < SAVE_VERSION ? `aus ${label}, ` : "";
+    showMessage(`Spielstand importiert (${origin}Tag ${day}). Der vorherige Stand wurde gesichert. Starte die Zeit mit ▶.`);
+  }
+
+  function restorePreImport() {
+    let raw;
+    try { raw = localStorage.getItem(PRE_IMPORT_KEY); } catch (_) { raw = null; }
+    if (!raw) { fail("Keine Sicherung vorhanden."); return; }
+    if (!window.confirm("Den Spielstand von vor dem letzten Import wiederherstellen? Der aktuelle Stand wird ersetzt.")) return;
+    try {
+      const { data } = upgradeSave(JSON.parse(raw));
+      localStorage.removeItem(PRE_IMPORT_KEY);
+      adoptState(data);
+      persist();
+      render();
+      showMessage("Spielstand von vor dem Import wiederhergestellt.");
+    } catch (error) {
+      fail(`Wiederherstellen nicht möglich: ${error.message}`);
+    }
+  }
+
+  // Übernimmt einen geprüften Spielstand als aktuelles Spiel.
+  function adoptState(data) {
+    state = data;
+    state.clock.speed = 0;
+    selectedVehicleId = state.vehicles.some((v) => v.id === state.selectedVehicleId) ? state.selectedVehicleId : state.vehicles[0].id;
+    selectedCity = cities.includes(state.selectedCity) ? state.selectedCity : activeVehicle().city;
+    newOfferIds.clear();
+    renamingVehicleId = null;
+    closeSheet();
+    lastTickReal = performance.now();
+  }
+
+  function hasPreImportBackup() {
+    try { return Boolean(localStorage.getItem(PRE_IMPORT_KEY)); } catch (_) { return false; }
+  }
+
+  function renderSaveTools() {
+    const node = $("save-tools");
+    if (!node) return;
+    const s = saveSummary(state);
+    let preview = "";
+    if (pendingImport) {
+      const p = pendingImport.summary;
+      const exported = pendingImport.exportedAt ? new Date(pendingImport.exportedAt).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "unbekannt";
+      const older = pendingImport.from < SAVE_VERSION ? `<p class="cost-note">Stammt aus ${SAVE_VERSION_LABELS[pendingImport.from] || "einer älteren Version"} und wird beim Import auf ${GAME_VERSION} umgestellt.</p>` : "";
+      preview = `
+        <div class="import-preview">
+          <strong>Spielstand aus Datei</strong>
+          <span class="import-file">${escapeHtml(pendingImport.fileName || "")}</span>
+          <div class="row"><span>Spielzeit</span><strong>${p.time}</strong></div>
+          <div class="row"><span>Kontostand</span><strong class="${p.balance < 0 ? "negative" : ""}">${money(p.balance)}</strong></div>
+          <div class="row"><span>Fahrzeuge · Lager</span><strong>${p.vehicles} · ${p.warehouses}</strong></div>
+          <div class="row"><span>Erledigte Aufträge</span><strong>${p.completed}</strong></div>
+          <div class="row"><span>Exportiert</span><strong>${exported}</strong></div>
+          ${older}
+          <p class="cost-note">Der aktuelle Spielstand (${s.time}, ${money(s.balance)}) wird ersetzt und vorher gesichert.</p>
+          <div class="rename-actions">
+            <button class="button button-secondary" type="button" data-import-cancel>Abbrechen</button>
+            <button class="button button-primary" type="button" data-import-apply>Importieren</button>
+          </div>
+        </div>`;
+    }
+    node.innerHTML = `
+      <h2>Spielstand</h2>
+      <p class="hint">Automatisch gespeichert auf diesem Gerät. Als Datei kannst du ihn sichern oder auf ein anderes Gerät übertragen. Dateien aus älteren Versionen werden beim Import automatisch umgestellt.</p>
+      <div class="save-buttons">
+        <button class="button button-primary" type="button" data-export-save>Exportieren<small>Datei herunterladen</small></button>
+        <button class="button button-secondary" type="button" data-import-pick>Importieren<small>Datei auswählen</small></button>
+      </div>
+      ${preview}
+      ${hasPreImportBackup() && !pendingImport ? '<button class="button button-secondary button-block" type="button" data-import-restore>Stand vor letztem Import wiederherstellen</button>' : ""}`;
+  }
+
   // ===== Ereignisse =====
 
   function selectVehicle(id) {
@@ -1182,10 +1743,24 @@
 
     document.addEventListener("click", (event) => {
       const t = event.target;
+      if (t.closest("[data-build-warehouse]")) { const c = $("build-city"); if (c) mutate(() => buildWarehouse(c.value)); return; }
+      const up = t.closest("[data-upgrade-warehouse]");
+      if (up) { mutate(() => upgradeWarehouse(up.dataset.upgradeWarehouse)); return; }
+      const cl = t.closest("[data-close-warehouse]");
+      if (cl) { mutate(() => closeWarehouse(cl.dataset.closeWarehouse)); return; }
+      if (t.closest("[data-export-save]")) { exportSave(); return; }
+      if (t.closest("[data-import-pick]")) { const input = $("import-file"); input.value = ""; input.click(); return; }
+      if (t.closest("[data-import-apply]")) { applyImport(); return; }
+      if (t.closest("[data-import-cancel]")) { pendingImport = null; renderSaveTools(); showMessage("Import abgebrochen."); return; }
+      if (t.closest("[data-import-restore]")) { restorePreImport(); return; }
       const buy = t.closest("[data-buy-vehicle]");
       if (buy) { mutate(() => buyVehicle(buy.dataset.buyVehicle)); return; }
       const sell = t.closest("[data-sell-vehicle]");
       if (sell) { mutate(() => sellVehicle(sell.dataset.sellVehicle)); return; }
+      const renameBtn = t.closest("[data-rename-vehicle]");
+      if (renameBtn) { startRename(renameBtn.dataset.renameVehicle); return; }
+      if (t.closest("[data-rename-cancel]")) { cancelRename(); return; }
+      if (t.closest(".rename-form")) return; // Klicks im Eingabeformular nicht als Fahrzeugauswahl werten
       const select = t.closest("[data-select-vehicle]");
       if (select) { selectVehicle(select.dataset.selectVehicle); return; }
       const marker = t.closest("[data-marker-vehicle]");
@@ -1208,7 +1783,15 @@
       const node = e.target.closest(".city-node");
       if (node && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); selectedCity = node.dataset.city; renderMap(); renderCityInfo(); }
     });
-    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && sheetOpen) closeSheet(); });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && renamingVehicleId) { cancelRename(); return; }
+      if (e.key === "Escape" && sheetOpen) closeSheet();
+    });
+    document.addEventListener("submit", (e) => {
+      if (!e.target.closest(".rename-form")) return;
+      e.preventDefault();
+      submitRename();
+    });
 
     $("new-game").addEventListener("click", () => {
       if (!window.confirm("Neues Spiel starten? Der aktuelle Spielstand wird überschrieben.")) return;
@@ -1216,12 +1799,15 @@
       selectedVehicleId = state.vehicles[0].id;
       selectedCity = state.vehicles[0].city;
       newOfferIds.clear();
+      renamingVehicleId = null;
+      pendingImport = null;
       closeSheet();
       activeView = "map";
       persist();
       render();
-      showMessage(`Neues Spiel: 2.000 € Startkapital. Fahrzeuge in München, Lager in ${WAREHOUSE_CITY}. Starte die Zeit mit ▶.`);
+      showMessage(`Neues Spiel: 2.000 € Startkapital. Fahrzeuge und Lager in ${WAREHOUSE_CITY}. Laufende Kosten: ${money(dailyFixedCosts().total)} pro Tag. Starte die Zeit mit ▶.`);
     });
+    $("import-file").addEventListener("change", (e) => handleImportFile(e.target.files?.[0]));
     window.addEventListener("pagehide", persist);
     document.addEventListener("visibilitychange", () => { if (document.hidden) persist(); });
   }
