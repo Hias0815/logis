@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#142338">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Logistik</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="app">
+    <!-- Kopfzeile: Kontostand und Spielzeit -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6h11v10H2zM13 9h4l4 4v3h-8z"/><circle cx="6" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/></svg></span>
+        <div class="balance"><span>Kontostand</span><strong id="header-balance">–</strong></div>
+      </div>
+      <div class="clock" aria-label="Spielzeit">
+        <div class="clock-text">
+          <strong id="game-clock">Tag 1 · 06:00</strong>
+          <span id="clock-state">Pausiert</span>
+        </div>
+        <div class="clock-buttons" role="group" aria-label="Spielgeschwindigkeit">
+          <button class="clock-button" type="button" data-speed="0" aria-label="Pause">❚❚</button>
+          <button class="clock-button" type="button" data-speed="1" aria-label="Normale Geschwindigkeit">▶</button>
+          <button class="clock-button" type="button" data-speed="2" aria-label="Doppelte Geschwindigkeit">▶▶</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="content" id="content">
+      <!-- Karte -->
+      <section class="view" data-view="map" aria-labelledby="map-title">
+        <h1 class="view-title" id="map-title">Karte</h1>
+        <div class="card map-card">
+          <svg id="map" class="bavaria-map" viewBox="0 0 400 400" role="img" aria-label="Stilisierte Karte von Bayern mit anklickbaren Städten"></svg>
+          <div class="map-legend">
+            <span><i class="legend-dot pickup"></i>Abholung wartet</span>
+            <span><i class="legend-dot target"></i>Ziel der Ladung</span>
+            <span><i class="legend-dot warehouse"></i>Lager</span>
+          </div>
+        </div>
+        <div id="city-info"></div>
+      </section>
+
+      <!-- Marktplatz -->
+      <section class="view" data-view="orders" aria-labelledby="orders-title" hidden>
+        <div class="view-head">
+          <h1 class="view-title" id="orders-title">Marktplatz</h1>
+          <span class="pill" id="order-count">–</span>
+        </div>
+        <p class="hint">Aufträge gehen von A nach B. Kombiniere mehrere Aufträge, um deine Fahrzeuge gut auszulasten. ★ Sonderaufträge haben mehrere Abholorte. Die Vergütung gibt es, wenn alle Paletten am Ziel sind.</p>
+        <div id="order-list" class="stack"></div>
+      </section>
+
+      <!-- Lager -->
+      <section class="view" data-view="warehouse" aria-labelledby="warehouse-title" hidden>
+        <h1 class="view-title" id="warehouse-title">Lager</h1>
+        <div id="warehouse-details" class="stack"></div>
+      </section>
+
+      <!-- Fuhrpark -->
+      <section class="view" data-view="vehicles" aria-labelledby="vehicle-title" hidden>
+        <h1 class="view-title" id="vehicle-title">Fuhrpark</h1>
+        <div id="vehicle-details" class="stack"></div>
+      </section>
+
+      <!-- Finanzen -->
+      <section class="view" data-view="finance" aria-labelledby="finance-title" hidden>
+        <h1 class="view-title" id="finance-title">Finanzen</h1>
+        <div class="card finance-grid">
+          <div><span>Einnahmen</span><strong class="positive" id="total-revenue">–</strong></div>
+          <div><span>Fahrtkosten</span><strong class="negative" id="total-costs">–</strong></div>
+          <div><span>Gewinn</span><strong id="total-profit">–</strong></div>
+          <div><span>Erledigte Aufträge</span><strong id="completed-count">–</strong></div>
+        </div>
+        <div class="card finance-grid">
+          <div><span>Fahrzeugkäufe</span><strong class="negative" id="vehicle-spend">–</strong></div>
+          <div><span>Fahrzeugverkäufe</span><strong class="positive" id="vehicle-sales">–</strong></div>
+          <div><span>Wert des Fuhrparks</span><strong id="fleet-value">–</strong></div>
+        </div>
+        <div class="card">
+          <h2>Spiel</h2>
+          <p class="hint">Der Spielstand wird automatisch auf diesem Gerät gespeichert.</p>
+          <button class="button button-danger button-block" id="new-game" type="button">Neues Spiel starten</button>
+        </div>
+        <p class="footer-note">Version 0.4</p>
+      </section>
+    </main>
+
+    <!-- Dispo-Leiste: in jeder Ansicht sichtbar -->
+    <section class="dock" id="dock" aria-label="Disposition">
+      <div class="dock-vehicles" id="dock-vehicles" role="tablist" aria-label="Fahrzeug wählen"></div>
+      <div class="dock-status" id="status-message" role="status" aria-live="polite"></div>
+      <div class="dock-actions" id="dock-actions"></div>
+    </section>
+
+    <!-- Navigation unten -->
+    <nav class="tabbar" aria-label="Hauptbereiche">
+      <button class="tab is-active" type="button" data-view="map"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>Karte</button>
+      <button class="tab" type="button" data-view="orders"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M8.5 10h7M8.5 14h7M8.5 18h4"/></svg>Markt<i class="tab-badge" id="tab-badge-orders" hidden></i></button>
+      <button class="tab" type="button" data-view="warehouse"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10 12 4l9 6v10H3z"/><path d="M7 20v-6h10v6M7 17h10"/></svg>Lager</button>
+      <button class="tab" type="button" data-view="vehicles"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 6h11v10H2zM13 9h4l4 4v3h-8z"/><circle cx="6" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/></svg>Fuhrpark</button>
+      <button class="tab" type="button" data-view="finance"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 6.5A6.5 6.5 0 1 0 17 17.5"/><path d="M4 10h9M4 14h9"/></svg>Finanzen</button>
+    </nav>
+
+    <!-- Auswahlfenster für Fahrziele -->
+    <div class="sheet-backdrop" id="sheet-backdrop" hidden></div>
+    <section class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden>
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="sheet-head">
+        <h2 id="sheet-title">Fahrziel wählen</h2>
+        <button class="sheet-close" id="sheet-close" type="button" aria-label="Schließen">✕</button>
+      </div>
+      <div id="sheet-body" class="sheet-body"></div>
+    </section>
+  </div>
+</body>
+</html>

@@ -1,0 +1,228 @@
+/* Logistikspiel V0.4 – Mobile-first Layout */
+:root {
+  color-scheme: light;
+  --navy: #142338;
+  --navy-soft: #1d314b;
+  --ink: #1c2a3a;
+  --muted: #6f7c8b;
+  --line: #e3e9ee;
+  --surface: #fff;
+  --canvas: #f1f4f7;
+  --accent: #d7a94b;
+  --accent-deep: #b98522;
+  --green: #23845e;
+  --green-soft: #e7f4ed;
+  --blue: #2d5d9a;
+  --blue-soft: #e8f0fb;
+  --red: #bd5b54;
+  --red-soft: #fbecea;
+  --amber-soft: #fff4df;
+  --radius: 14px;
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-top: env(safe-area-inset-top, 0px);
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; background: #dfe5ea; color: var(--ink); font-size: 15px; line-height: 1.4; -webkit-tap-highlight-color: transparent; }
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; touch-action: manipulation; }
+button:disabled { cursor: not-allowed; opacity: .5; }
+h1, h2, h3, p { margin: 0; }
+[hidden] { display: none !important; }
+:focus-visible { outline: 3px solid #d7a94b99; outline-offset: 2px; }
+
+/* App-Rahmen: auf dem Smartphone volle Breite, am PC zentriert wie ein Telefon */
+.app { height: 100vh; height: 100dvh; max-width: 560px; margin: 0 auto; display: flex; flex-direction: column; background: var(--canvas); overflow: hidden; position: relative; }
+@media (min-width: 600px) {
+  body { padding: 16px 0; }
+  .app { height: calc(100dvh - 32px); border-radius: 22px; box-shadow: 0 10px 40px #14233833; }
+}
+
+/* ===== Kopfzeile ===== */
+.topbar { flex: 0 0 auto; background: var(--navy); color: #fff; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: calc(10px + var(--safe-top)) 14px 10px; }
+.brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.brand-mark { width: 36px; height: 36px; flex: 0 0 auto; border-radius: 10px; display: grid; place-items: center; background: var(--accent); color: var(--navy); font-weight: 850; font-size: 14px; letter-spacing: -.05em; }
+.balance span { display: block; color: #b8c2ce; font-size: 10px; text-transform: uppercase; letter-spacing: .09em; }
+.balance strong { display: block; font-size: 17px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.clock { display: flex; align-items: center; gap: 8px; }
+.clock-text { text-align: right; }
+.clock-text strong { display: block; font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.clock-text span { display: block; font-size: 11px; color: #b8c2ce; }
+.clock-text span.is-running { color: #8fd3ae; }
+.clock-buttons { display: flex; gap: 3px; background: #ffffff14; border-radius: 10px; padding: 3px; }
+.clock-button { min-width: 36px; height: 36px; padding: 0 6px; border: 0; border-radius: 8px; background: transparent; color: #dfe6ee; font-size: 12px; letter-spacing: -2px; display: grid; place-items: center; }
+.clock-button.is-active { background: var(--accent); color: var(--navy); }
+
+/* ===== Inhalt ===== */
+.content { flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; padding: 14px 14px 18px; -webkit-overflow-scrolling: touch; }
+.view { display: grid; gap: 12px; }
+.view-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.view-title { font-size: 22px; letter-spacing: -.03em; }
+.hint { color: var(--muted); font-size: 13px; }
+.stack { display: grid; gap: 10px; }
+.card { background: var(--surface); border: 1px solid #e6ebf0; border-radius: var(--radius); padding: 14px; box-shadow: 0 2px 8px #24364b0a; min-width: 0; }
+.card h2 { font-size: 16px; margin-bottom: 8px; }
+.pill { font-size: 12px; font-weight: 700; color: #5f6d7c; background: #e6ebf0; border-radius: 20px; padding: 4px 10px; white-space: nowrap; }
+.row { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 13px; padding: 4px 0; }
+.row > span:first-child { color: var(--muted); }
+.empty { color: var(--muted); font-size: 13px; padding: 6px 0; }
+.footer-note { text-align: center; color: #98a3ae; font-size: 11px; }
+
+/* ===== Karte ===== */
+.map-card { padding: 6px 6px 10px; }
+.bavaria-map { display: block; width: 100%; height: auto; }
+.map-land { fill: #e9eee9; stroke: #d3ddd5; stroke-width: 1.5; stroke-linejoin: round; }
+.map-roads line { stroke: #cdd6d0; stroke-width: 1.2; stroke-dasharray: 3 4; }
+.trip-line { stroke: var(--blue); stroke-width: 2; stroke-dasharray: 5 4; opacity: .7; }
+.city-node { cursor: pointer; outline: none; }
+.city-hit { fill: transparent; }
+.city-halo { fill: #d7a94b40; opacity: 0; transition: opacity .15s; }
+.city-dot { fill: #8593a1; stroke: #fff; stroke-width: 2; }
+.city-node.has-pickup .city-dot { fill: var(--blue); }
+.city-node.is-target .city-dot { fill: var(--green); }
+.city-node.is-target .city-halo { fill: #23845e33; opacity: 1; }
+.city-node.is-warehouse .city-dot { stroke: var(--accent-deep); stroke-width: 2.5; }
+.city-node text { fill: #425266; font-size: 10.5px; font-weight: 700; paint-order: stroke; stroke: #f4f7f4; stroke-width: 3.5px; stroke-linejoin: round; pointer-events: none; }
+.city-node.is-selected .city-halo { opacity: 1; fill: #d7a94b55; }
+.city-node.is-selected text { fill: #8d6114; }
+.city-node:focus-visible .city-halo { opacity: 1; }
+.vehicle-marker { cursor: pointer; }
+.vehicle-marker-halo { fill: #6e7d8d; stroke: #fff; stroke-width: 2; }
+.vehicle-marker.is-driving .vehicle-marker-halo { fill: var(--blue); }
+.vehicle-marker.is-selected .vehicle-marker-halo { fill: var(--accent); stroke: #fff5d6; }
+.vehicle-marker-symbol { fill: #fff; font-size: 7.5px; font-weight: 850; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+.vehicle-marker.is-selected .vehicle-marker-symbol { fill: var(--navy); }
+.map-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 14px; font-size: 11px; color: var(--muted); padding: 2px 4px 0; }
+.map-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.legend-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; background: #8593a1; border: 2px solid #fff; box-shadow: 0 0 0 1px #d3dbe1; }
+.legend-dot.pickup { background: var(--blue); }
+.legend-dot.target { background: var(--green); }
+.legend-dot.warehouse { background: #8593a1; border-color: var(--accent-deep); box-shadow: none; }
+
+.city-info h2 { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.city-section { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 8px; }
+.city-section h3 { font-size: 11px; color: #8c98a7; text-transform: uppercase; letter-spacing: .1em; margin-bottom: 4px; }
+
+/* ===== Auftragskarten ===== */
+.order-card { display: grid; gap: 8px; width: 100%; text-align: left; }
+.order-card.is-active { border-color: #9ab7dc; }
+.order-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.order-route { font-weight: 750; font-size: 16px; }
+.order-reward { font-weight: 800; color: var(--green); font-size: 16px; white-space: nowrap; }
+.order-meta { display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px; color: var(--muted); }
+.stops { display: grid; gap: 0; position: relative; }
+.stop { display: flex; align-items: center; gap: 10px; font-size: 13px; padding: 4px 0; position: relative; }
+.stop:not(:last-child)::after { content: ""; position: absolute; left: 10px; top: 26px; bottom: -4px; border-left: 2px dotted #c9d3dc; }
+.stop-num { flex: 0 0 auto; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 800; background: var(--blue-soft); color: var(--blue); z-index: 1; }
+.stop-num.done { background: var(--green-soft); color: var(--green); }
+.stop-num.dest { background: var(--navy); color: #fff; }
+.stop-main { flex: 1 1 auto; min-width: 0; }
+.stop-main strong { font-weight: 750; }
+.stop-main span { color: var(--muted); }
+.stop .tag { margin-left: auto; }
+
+.tag { display: inline-flex; align-items: center; gap: 4px; border-radius: 20px; padding: 2px 8px; font-size: 11px; font-weight: 700; background: #eef1f4; color: #5f6d7c; white-space: nowrap; }
+.tag.green { background: var(--green-soft); color: var(--green); }
+.tag.blue { background: var(--blue-soft); color: var(--blue); }
+.tag.amber { background: var(--amber-soft); color: #996f20; }
+.tag.red { background: var(--red-soft); color: var(--red); }
+
+/* Fortschritt / Kapazität */
+.bar { height: 6px; border-radius: 6px; background: #edf0f2; overflow: hidden; }
+.bar > span { display: block; height: 100%; background: var(--accent-deep); border-radius: 6px; }
+.bar.blue > span { background: var(--blue); transition: width .12s linear; }
+.progress { display: grid; gap: 4px; }
+.progress-text { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--muted); }
+
+/* Fuhrpark */
+.vehicle-card { width: 100%; text-align: left; display: grid; gap: 8px; }
+.vehicle-card.is-selected { border-color: var(--accent); box-shadow: 0 0 0 2px #d7a94b55; }
+.vehicle-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.vehicle-name { font-weight: 800; font-size: 15px; }
+.vehicle-sub { font-size: 12px; color: var(--muted); }
+.cargo-list { display: grid; gap: 4px; }
+.cargo-item { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; background: #f6f8fa; border-radius: 8px; padding: 6px 8px; }
+
+/* Finanzen */
+.finance-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.finance-grid span { display: block; font-size: 12px; color: var(--muted); }
+.finance-grid strong { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
+.positive { color: var(--green); }
+.negative { color: var(--red); }
+
+/* Buttons */
+.button { min-height: 44px; border-radius: 10px; border: 1px solid transparent; padding: 8px 12px; font-weight: 750; font-size: 14px; display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; text-align: center; line-height: 1.2; }
+.button small { display: block; font-weight: 600; font-size: 11px; opacity: .8; }
+.button-primary { background: var(--navy); color: #fff; }
+.button-accent { background: var(--accent); color: var(--navy); }
+.button-secondary { background: #fff; border-color: #d9e0e6; color: var(--navy); }
+.button-danger { background: var(--red-soft); border-color: #f0cfcb; color: var(--red); }
+.button-block { width: 100%; }
+
+/* ===== Dispo-Leiste (in jeder Ansicht) ===== */
+.dock { flex: 0 0 auto; background: #fff; border-top: 1px solid var(--line); box-shadow: 0 -6px 18px #1423380f; padding: 8px 0 6px; display: flex; flex-direction: column; gap: 6px; max-height: 48dvh; }
+.dock-vehicles { flex: 0 0 auto; display: flex; gap: 6px; overflow-x: auto; padding: 0 12px 2px; scrollbar-width: none; }
+.dock-vehicles::-webkit-scrollbar { display: none; }
+.vehicle-chip { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; min-height: 44px; border: 1px solid #dde3e8; background: #f7f9fa; border-radius: 12px; padding: 4px 10px; text-align: left; max-width: 230px; }
+.vehicle-chip.is-selected { background: var(--navy); border-color: var(--navy); color: #fff; }
+.chip-dot { width: 9px; height: 9px; border-radius: 50%; flex: 0 0 auto; background: var(--green); }
+.chip-dot.driving { background: #5f8fd0; }
+.chip-dot.handling { background: var(--accent); }
+.chip-text { display: grid; min-width: 0; }
+.chip-text strong { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chip-text span { font-size: 11px; opacity: .75; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dock-status { flex: 0 0 auto; margin: 0 12px; font-size: 12.5px; color: #3d5a4c; background: #f1f7f3; border-left: 3px solid var(--green); border-radius: 6px; padding: 6px 9px; min-height: 30px; }
+.dock-status.is-error { color: #8e3c35; background: var(--red-soft); border-left-color: var(--red); }
+.dock-actions { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 12px 2px; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; align-content: start; }
+.dock-actions .button { width: 100%; }
+.dock-actions .wide { grid-column: 1 / -1; }
+.dock-info { grid-column: 1 / -1; font-size: 13px; color: var(--muted); padding: 2px 0; }
+
+/* ===== Navigation unten ===== */
+.tabbar { flex: 0 0 auto; display: grid; grid-template-columns: repeat(5, 1fr); background: var(--navy); padding: 4px 4px calc(4px + var(--safe-bottom)); }
+.tab { position: relative; border: 0; background: transparent; color: #a9b5c3; display: grid; justify-items: center; gap: 1px; font-size: 11px; font-weight: 700; padding: 6px 0; min-height: 50px; border-radius: 10px; }
+.tab svg { display: block; }
+.tab.is-active { color: #fff; background: #ffffff14; }
+.tab.is-active svg { color: var(--accent); }
+.tab-badge { position: absolute; top: 4px; right: calc(50% - 22px); min-width: 17px; height: 17px; border-radius: 9px; background: var(--accent); color: var(--navy); font-size: 10px; font-style: normal; font-weight: 800; display: grid; place-items: center; padding: 0 4px; }
+
+/* ===== Auswahlfenster (Bottom Sheet) ===== */
+.sheet-backdrop { position: absolute; inset: 0; background: #14233866; z-index: 10; }
+.sheet { position: absolute; left: 0; right: 0; bottom: 0; z-index: 11; background: #fff; border-radius: 18px 18px 0 0; max-height: 85%; display: flex; flex-direction: column; padding: 8px 14px calc(14px + var(--safe-bottom)); box-shadow: 0 -10px 30px #14233833; }
+.sheet-handle { width: 40px; height: 4px; border-radius: 4px; background: #d5dce2; margin: 0 auto 8px; }
+.sheet-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.sheet-head h2 { font-size: 17px; }
+.sheet-close { width: 44px; height: 44px; border: 0; background: #f1f4f7; border-radius: 50%; font-size: 16px; }
+.sheet-body { overflow-y: auto; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.sheet-body > * { flex: 0 0 auto; }
+.sheet-section { font-size: 11px; color: #8c98a7; text-transform: uppercase; letter-spacing: .1em; font-weight: 750; margin-top: 4px; }
+.dest-option { display: grid; gap: 4px; width: 100%; text-align: left; border: 1px solid #dde3e8; background: #fff; border-radius: 12px; padding: 10px 12px; min-height: 56px; }
+.dest-option:active { background: #f6f8fa; }
+.dest-top { display: flex; justify-content: space-between; gap: 8px; font-weight: 800; font-size: 15px; }
+.dest-top span { font-weight: 700; color: var(--red); white-space: nowrap; }
+.dest-sub { font-size: 12px; color: var(--muted); }
+.dest-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+
+@media (max-width: 360px) {
+  .brand-mark { display: none; }
+  .clock-button { min-width: 32px; }
+  .dock-actions { grid-template-columns: 1fr; }
+}
+
+/* V0.32: Sonderaufträge */
+.order-card.is-special { border-color: #e5c785; background: linear-gradient(180deg, #fffaf0 0%, #fff 60%); }
+.tag.special { background: var(--accent); color: var(--navy); }
+
+/* V0.4: Fahrzeugkauf und -verkauf */
+.sub-title { font-size: 16px; }
+.shop-list { display: grid; gap: 8px; margin-top: 10px; }
+.shop-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; border: 1px solid var(--line); border-radius: 12px; padding: 8px 8px 8px 12px; }
+.shop-info { display: grid; min-width: 0; }
+.shop-info strong { font-size: 14px; }
+.shop-info span { font-size: 12px; color: var(--muted); }
+.shop-item .button { flex: 0 0 auto; min-width: 112px; }
+.vehicle-card { cursor: pointer; }
+.sell-hint { font-size: 12px; color: var(--muted); }
