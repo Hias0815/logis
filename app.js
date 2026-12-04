@@ -1,7 +1,9 @@
 (() => {
   "use strict";
 
-  // ===== Logistikspiel V0.61 =====
+  // ===== Logistikspiel V0.62 =====
+  // Neu in V0.62: langsamere Spielzeit (Fahrten dauern bei ▶ etwa 5× so lange), Be-/Entladen in Echtzeit unverändert,
+  // ▶▶ = 5-fache Geschwindigkeit.
   // Neu in V0.61: Spielstand als Datei exportieren und importieren (inkl. Übernahme älterer Versionen).
   // Neu in V0.6: mehrere Lager (bauen, ausbauen, auflösen), Miete je nach Ausbaustufe,
   // Ein-/Auslagern an jedem eigenen Lager, Lagerinvestitionen in der Finanzübersicht.
@@ -12,7 +14,7 @@
   // Lager in Ingolstadt.
   // Normale Aufträge gehen von A nach B; der Spieler kombiniert sie selbst. Sonderaufträge (A + B → C) sind die Ausnahme.
 
-  const GAME_VERSION = "V0.61";
+  const GAME_VERSION = "V0.62";
   const SAVE_KEY = "logis-save-v06";
   // Ältere Speicherstände (nur zum Übernehmen)
   const LEGACY_KEYS = ["logis-save-v05", "logis-save-v04", "alpenlogistik-save-v032", "alpenlogistik-save-v031", "alpenlogistik-save-v3", "alpenlogistik-save-v2", "alpenlogistik-save-v1"];
@@ -56,10 +58,16 @@
     whSell: { label: "Lagerauflösung", sign: 1 }
   };
 
-  // Zeit: Bei 1× entspricht 1 Spielstunde 1 Sekunde Echtzeit.
-  const GAME_MINUTES_PER_REAL_MS = 60 / 1000;
+  // Zeit (V0.62): Bei ▶ entspricht 1 Spielstunde 5 Sekunden Echtzeit (vorher 1 Sekunde).
+  // Alles, was in Spielzeit gerechnet wird (Fahrten, Tageskosten, Aufträge), läuft dadurch 5× langsamer ab.
+  const GAME_MINUTES_PER_REAL_MS = 12 / 1000;
+  // Geschwindigkeitsstufen: gespeichert wird 0/1/2, der Faktor kommt aus dieser Tabelle.
+  const SPEED_FACTORS = { 0: 0, 1: 1, 2: 5 };
+  const SPEED_LABELS = { 0: "Pausiert", 1: "Läuft 1×", 2: "Läuft 5×" };
   const START_MINUTES = 6 * 60;
-  const HANDLING_MINUTES_PER_PALLET = 10;
+  // Be-/Entladen: 2 Spielminuten pro Palette. Wegen der langsameren Uhr dauert das in Echtzeit
+  // genauso lange wie bisher (vorher 10 Spielminuten bei 5× schnellerer Uhr).
+  const HANDLING_MINUTES_PER_PALLET = 2;
   const TICK_MS = 100;
   const MAX_TICK_DELTA_MS = 1000;
   const AUTOSAVE_MS = 5000;
@@ -443,7 +451,7 @@
       if (from !== SAVE_VERSION) {
         const label = SAVE_VERSION_LABELS[from] || "älterer Version";
         const moved = movedFrom ? ` Das Lager ist von ${movedFrom} nach ${WAREHOUSE_CITY} umgezogen.` : "";
-        loadNotice = `Spielstand aus ${label} übernommen.${moved} Neu: Spielstand exportieren und importieren (Finanzen).`;
+        loadNotice = `Spielstand aus ${label} übernommen.${moved} Neu: langsamere Spielzeit, ▶▶ läuft 5×.`;
       }
       return data;
     } catch (error) {
@@ -647,7 +655,7 @@
     const delta = Math.min(MAX_TICK_DELTA_MS, nowReal - lastTickReal);
     lastTickReal = nowReal;
     if (state.clock.speed === 0) return;
-    state.clock.minutes += delta * GAME_MINUTES_PER_REAL_MS * state.clock.speed;
+    state.clock.minutes += delta * GAME_MINUTES_PER_REAL_MS * (SPEED_FACTORS[state.clock.speed] ?? 1);
 
     const messages = processVehicleEvents();
     const marketChanged = processMarket();
@@ -1025,7 +1033,7 @@
   function renderClock() {
     $("game-clock").textContent = formatClock(state.clock.minutes);
     const label = $("clock-state");
-    label.textContent = { 0: "Pausiert", 1: "Läuft 1×", 2: "Läuft 2×" }[state.clock.speed];
+    label.textContent = SPEED_LABELS[state.clock.speed] ?? "";
     label.classList.toggle("is-running", state.clock.speed > 0);
     document.querySelectorAll(".clock-button").forEach((b) => {
       const on = Number(b.dataset.speed) === state.clock.speed;
