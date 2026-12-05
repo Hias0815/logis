@@ -14,19 +14,19 @@
   // Lager in Ingolstadt.
   // Normale Aufträge gehen von A nach B; der Spieler kombiniert sie selbst. Sonderaufträge (A + B → C) sind die Ausnahme.
 
-  const GAME_VERSION = "V0.62";
-  const SAVE_KEY = "logis-save-v06";
+  const GAME_VERSION = "V0.63";
+  const SAVE_KEY = "logis-save-v063";
   // Ältere Speicherstände (nur zum Übernehmen)
-  const LEGACY_KEYS = ["logis-save-v05", "logis-save-v04", "alpenlogistik-save-v032", "alpenlogistik-save-v031", "alpenlogistik-save-v3", "alpenlogistik-save-v2", "alpenlogistik-save-v1"];
+  const LEGACY_KEYS = ["logis-save-v06", "logis-save-v05", "logis-save-v04", "alpenlogistik-save-v032", "alpenlogistik-save-v031", "alpenlogistik-save-v3", "alpenlogistik-save-v2", "alpenlogistik-save-v1"];
   const BACKUP_KEY = "logis-save-backup";
   const PRE_IMPORT_KEY = "logis-save-before-import"; // Sicherung des Spielstands vor dem letzten Import
   const EXPORT_FORMAT = "logis-save";               // Kennung der Exportdatei
   const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
-  const SAVE_VERSION = 8; // interne Spielstandversion (V0.6 / V0.61 – Export ändert das Format nicht)
+  const SAVE_VERSION = 9; // interne Spielstandversion (V0.6 / V0.61 – Export ändert das Format nicht)
   // Wichtig für spätere Versionen: Bei jeder Formatänderung SAVE_VERSION erhöhen und eine
   // migrateVxtoVy-Funktion in upgradeSave() ergänzen. Alte Migrationen nie entfernen –
   // nur so lassen sich exportierte Spielstände aus älteren Versionen weiter importieren.
-  const SAVE_VERSION_LABELS = { 1: "V0.1", 2: "V0.2", 3: "V0.3", 4: "V0.31", 5: "V0.32", 6: "V0.4", 7: "V0.5", 8: "V0.6" };
+  const SAVE_VERSION_LABELS = { 1: "V0.1", 2: "V0.2", 3: "V0.3", 4: "V0.31", 5: "V0.32", 6: "V0.4", 7: "V0.5", 8: "V0.6", 9: "V0.63" };
   const START_WAREHOUSE_CAPACITY = 20;
   const WAREHOUSE_CITY = "Ingolstadt";  // zentraler Standort; hier werden auch neue Fahrzeuge ausgeliefert
   const ORDER_PREFIX = "T";             // Auftragsnummern: T-1001 …
@@ -55,7 +55,8 @@
     buy: { label: "Fahrzeugkauf", sign: -1 },
     sell: { label: "Fahrzeugverkauf", sign: 1 },
     whBuy: { label: "Lagerinvestition", sign: -1 },
-    whSell: { label: "Lagerauflösung", sign: 1 }
+    whSell: { label: "Lagerauflösung", sign: 1 },
+    region: { label: "Region freischalten", sign: -1 }
   };
 
   // Zeit (V0.62): Bei ▶ entspricht 1 Spielstunde 5 Sekunden Echtzeit (vorher 1 Sekunde).
@@ -109,19 +110,36 @@
     { name: "Rosenheim", lat: 47.86, lon: 12.12, label: "b" },
     { name: "Kempten", lat: 47.73, lon: 10.31, label: "b" }
   ];
+  // Freischaltbare Regionen: nur Geld erforderlich. Bayern bleibt kostenlos.
+  const REGIONS = [
+    { id: "BY", label: "Bayern", price: 0, cities: [] },
+    { id: "BW", label: "Baden-Württemberg", price: 15000, cities: [
+      ["Stuttgart",48.78,9.18,"r"],["Ulm",48.40,9.99,"b"],["Heilbronn",49.14,9.22,"t"],["Karlsruhe",49.01,8.40,"l"],["Freiburg",47.99,7.85,"l"]] },
+    { id: "HE", label: "Hessen & Thüringen", price: 25000, cities: [
+      ["Frankfurt",50.11,8.68,"l"],["Fulda",50.55,9.68,"l"],["Erfurt",50.98,11.03,"t"],["Kassel",51.31,9.49,"l"],["Jena",50.93,11.59,"r"]] },
+    { id: "SN", label: "Sachsen", price: 40000, cities: [
+      ["Leipzig",51.34,12.37,"t"],["Dresden",51.05,13.74,"r"],["Chemnitz",50.83,12.92,"b"],["Plauen",50.50,12.14,"l"]] },
+    { id: "AT", label: "Österreich", price: 50000, cities: [
+      ["Salzburg",47.80,13.05,"r"],["Linz",48.31,14.29,"t"],["Innsbruck",47.27,11.40,"b"],["Wien",48.21,16.37,"r"],["Graz",47.07,15.44,"b"]] },
+    { id: "CZ", label: "Tschechien", price: 60000, cities: [
+      ["Pilsen",49.75,13.38,"l"],["Prag",50.08,14.42,"t"],["Budweis",48.98,14.47,"r"],["Brünn",49.20,16.61,"r"]] }
+  ];
+  REGIONS[0].cities = CITY_GEO.map(c => [c.name,c.lat,c.lon,c.label]);
+  const ALL_CITY_GEO = REGIONS.flatMap(r => r.cities.map(([name,lat,lon,label]) => ({name,lat,lon,label,region:r.id})));
+  const CITY_REGION = Object.fromEntries(ALL_CITY_GEO.map(c => [c.name,c.region]));
   const ROAD_FACTOR = 1.22; // Luftlinie → Straßen-km
   const KM_PER_LAT = 111;
   const KM_PER_LON = 73;
   const MAP_SCALE = 1.1;    // SVG-Einheiten pro km
   const MAP_ORIGIN = { lon: 8.85, lat: 50.62 };
 
-  const cities = CITY_GEO.map((c) => c.name);
-  const cityGeo = Object.fromEntries(CITY_GEO.map((c) => [c.name, c]));
+  const cities = ALL_CITY_GEO.map((c) => c.name);
+  const cityGeo = Object.fromEntries(ALL_CITY_GEO.map((c) => [c.name, c]));
   const project = (lat, lon) => ({
     x: Math.round(((lon - MAP_ORIGIN.lon) * KM_PER_LON * MAP_SCALE + 10) * 10) / 10,
     y: Math.round(((MAP_ORIGIN.lat - lat) * KM_PER_LAT * MAP_SCALE + 8) * 10) / 10
   });
-  const cityCoordinates = Object.fromEntries(CITY_GEO.map((c) => [c.name, project(c.lat, c.lon)]));
+  const cityCoordinates = Object.fromEntries(ALL_CITY_GEO.map((c) => [c.name, project(c.lat, c.lon)]));
   const distances = {};
   cities.forEach((a) => {
     distances[a] = {};
@@ -181,12 +199,13 @@
   // Normaler Auftrag: ein Abholort → ein Ziel.
   // Sonderauftrag (selten): 2–3 Abholorte in der Nähe zueinander → ein Ziel.
   function generateOrder(target, options = {}) {
+    const available = citiesFor(target);
     const special = options.special ?? Math.random() < SPECIAL_ORDER_CHANCE;
-    const first = options.from || pick(cities);
+    const first = options.from || pick(available);
     const stopCount = special ? (Math.random() < 0.3 ? 3 : 2) : 1;
-    const nearby = shuffle(cities.filter((c) => c !== first && distances[first][c] <= MAX_PICKUP_SPREAD_KM));
+    const nearby = shuffle(available.filter((c) => c !== first && distances[first][c] <= MAX_PICKUP_SPREAD_KM));
     const stopCities = [first, ...nearby.slice(0, stopCount - 1)];
-    const destination = pick(cities.filter((c) => !stopCities.includes(c) && distances[first][c] >= 60));
+    const destination = pick(available.filter((c) => !stopCities.includes(c) && distances[first][c] >= 60));
 
     let counts;
     if (special) {
@@ -229,7 +248,7 @@
   // ===== Spielstand =====
 
   function emptyTotals() {
-    return { revenue: 0, fuel: 0, fixed: 0, rent: 0, buy: 0, sell: 0, whBuy: 0, whSell: 0 };
+    return { revenue: 0, fuel: 0, fixed: 0, rent: 0, buy: 0, sell: 0, whBuy: 0, whSell: 0, region: 0 };
   }
 
   function createNewGame() {
@@ -247,6 +266,7 @@
         newVehicle("truck-01", "truck", "Lkw 01", START_CITY, 0)
       ],
       warehouses: [newWarehouse(WAREHOUSE_CITY, 1, 0)],
+      unlockedRegions: ["BY"],
       orders: []
     };
     // Zum Start: zwei normale Aufträge ab dem Startort (zum Kombinieren), Rest zufällig
@@ -266,9 +286,25 @@
       purchasePrice: vehicleTypes[type].price, boughtAt };
   }
 
+  function citiesFor(game) { return cities.filter(c => (game.unlockedRegions || ["BY"]).includes(CITY_REGION[c])); }
+  function unlocked(city) { return state.unlockedRegions.includes(CITY_REGION[city]); }
+  function unlockRegion(id) {
+    const r = REGIONS.find(r => r.id === id);
+    if (!r || r.id === "BY" || state.unlockedRegions.includes(id)) return fail("Region nicht verfügbar.");
+    if (state.balance < r.price) return fail(`Für ${r.label} fehlen ${money(r.price-state.balance)}.`);
+    if (!window.confirm(`${r.label} für ${money(r.price)} freischalten?`)) return false;
+    book("region",r.price,`Region ${r.label} freigeschaltet`);
+    state.unlockedRegions.push(id);
+    // Neue Angebote aus der Region ergänzen, ohne bestehende Aufträge zu ändern.
+    for (let i=0;i<2;i++) state.orders.push(generateOrder(state,{from:pick(r.cities)[0],special:false}));
+    buildMap(); fitMap();
+    showMessage(`${r.label} freigeschaltet: ${r.cities.length} neue Städte und neue Aufträge.`);
+    return true;
+  }
   function validateState(data) {
     const errors = [];
     const isNum = Number.isFinite;
+    if (!Array.isArray(data?.unlockedRegions) || !data.unlockedRegions.includes("BY") || data.unlockedRegions.some(id=>!REGIONS.some(r=>r.id===id)) || new Set(data.unlockedRegions).size!==data.unlockedRegions.length) errors.push("Regionen ungültig");
     if (!data || typeof data !== "object") return ["Kein Objekt"];
     if (!isNum(data.balance) || !data.totals || Object.keys(CATEGORIES).some((k) => !isNum(data.totals[k]))) errors.push("Finanzwerte ungültig");
     if (!Array.isArray(data.ledger) || !data.dayStats || typeof data.dayStats !== "object" || !isNum(data.lastChargedDay)) errors.push("Buchungsdaten ungültig");
@@ -414,6 +450,12 @@
     return data;
   }
 
+  function migrateV8toV9(data) {
+    data.version=9;
+    data.unlockedRegions=["BY"];
+    data.totals.region=0;
+    return data;
+  }
   // Bringt einen Spielstand beliebiger älterer Version auf den aktuellen Stand und prüft ihn.
   // Wird beim Laden aus dem Browser-Speicher UND beim Import einer Datei verwendet.
   function upgradeSave(data) {
@@ -427,6 +469,7 @@
     if (data.version === 5) data = migrateV5toV6(data);
     if (data.version === 6) data = migrateV6toV7(data);
     if (data.version === 7) data = migrateV7toV8(data);
+    if (data.version === 8) data = migrateV8toV9(data);
     if (data.version !== SAVE_VERSION) throw new Error(`Unbekannte Version ${data.version}`);
     if (!data.stats) data.stats = { completed: 0, expired: 0 };
     const errors = validateState(data);
@@ -722,7 +765,7 @@
 
   function startTrip(vehicle, destination) {
     if (!requireIdle(vehicle)) return false;
-    if (!destination || destination === vehicle.city || !distances[vehicle.city]?.[destination]) return fail("Ungültiges Fahrziel.");
+    if (!destination || !unlocked(destination) || destination === vehicle.city || !distances[vehicle.city]?.[destination]) return fail("Ungültiges Fahrziel.");
     const cost = tripCost(vehicle, vehicle.city, destination);
     if (state.balance < cost) return fail(`Zu wenig Geld: ${money(cost)} benötigt.`);
     const distance = distances[vehicle.city][destination];
@@ -800,7 +843,7 @@
   // ===== Lager bauen, ausbauen, auflösen =====
 
   function buildWarehouse(city) {
-    if (!cities.includes(city)) return fail("Bitte eine Stadt wählen.");
+    if (!cities.includes(city) || !unlocked(city)) return fail("Bitte eine freigeschaltete Stadt wählen.");
     if (warehouseAt(city)) return fail(`In ${city} gibt es schon ein Lager.`);
     if (state.balance < WAREHOUSE_BUILD_PRICE) return fail(`Zu wenig Geld: ${money(WAREHOUSE_BUILD_PRICE)} benötigt.`);
     if (!window.confirm(`Lager in ${city} für ${money(WAREHOUSE_BUILD_PRICE)} bauen? Miete: ${money(WAREHOUSE_BASE_RENT)} pro Tag.`)) return false;
@@ -972,7 +1015,7 @@
   // Ziele mit Hinweisen; relevante Ziele zuerst
   function destinationOptions(vehicle) {
     const cargoGroups = groupByOrder(palletsOnVehicle(vehicle.id));
-    return cities.filter((c) => c !== vehicle.city).map((city) => {
+    return citiesFor(state).filter((c) => c !== vehicle.city).map((city) => {
       const tags = [];
       cargoGroups.filter((g) => g.order.destination === city)
         .forEach((g) => tags.push({ cls: "green", text: `Ziel ${g.order.id} · ${g.pallets.length} Pal.` }));
@@ -1003,6 +1046,7 @@
     renderHeader();
     renderMap();
     renderCityInfo();
+    renderRegions();
     renderOrders();
     renderWarehouse();
     renderFleet();
@@ -1079,13 +1123,59 @@
 
   // ===== Karte (SVG wird einmalig aufgebaut, danach nur Klassen/Marker aktualisiert) =====
 
+  let mapBounds=null, mapView=null, touchPoints=new Map(), panStart=null;
+  function viewBoxText() { return `${mapView.x} ${mapView.y} ${mapView.w} ${mapView.h}`; }
+  function setMapView(v) {
+    if (!mapBounds) return;
+    const w=Math.max(mapBounds.w/6,Math.min(mapBounds.w,v.w));
+    const h=w*mapBounds.h/mapBounds.w;
+    const x=Math.max(mapBounds.x,Math.min(mapBounds.x+mapBounds.w-w,v.x));
+    const y=Math.max(mapBounds.y,Math.min(mapBounds.y+mapBounds.h-h,v.y));
+    mapView={x,y,w,h}; $("map").setAttribute("viewBox",viewBoxText());
+  }
+  function fitMap() { if (mapBounds) setMapView({...mapBounds}); }
+  function zoomMap(factor) {
+    const cx=mapView.x+mapView.w/2,cy=mapView.y+mapView.h/2;
+    const w=mapView.w*factor,h=mapView.h*factor;
+    setMapView({x:cx-w/2,y:cy-h/2,w,h});
+  }
+  function setupMapGestures() {
+    const svg=$("map");
+    svg.addEventListener("wheel",e=>{e.preventDefault();zoomMap(e.deltaY>0?1.2:1/1.2)},{passive:false});
+    svg.addEventListener("pointerdown",e=>{svg.setPointerCapture(e.pointerId);touchPoints.set(e.pointerId,{x:e.clientX,y:e.clientY});panStart={view:{...mapView},points:new Map(touchPoints)};});
+    svg.addEventListener("pointermove",e=>{
+      if(!touchPoints.has(e.pointerId))return;
+      touchPoints.set(e.pointerId,{x:e.clientX,y:e.clientY});
+      if(!panStart)return;
+      const rect=svg.getBoundingClientRect();
+      const before=[...panStart.points.values()],after=[...touchPoints.values()];
+      if(before.length===2&&after.length===2){
+        const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+        const ratio=dist(...before)/Math.max(1,dist(...after));
+        const w=panStart.view.w*ratio,h=panStart.view.h*ratio;
+        const mx=(after[0].x+after[1].x)/2-(before[0].x+before[1].x)/2;
+        const my=(after[0].y+after[1].y)/2-(before[0].y+before[1].y)/2;
+        setMapView({x:panStart.view.x+(panStart.view.w-w)/2-mx/rect.width*panStart.view.w,y:panStart.view.y+(panStart.view.h-h)/2-my/rect.height*panStart.view.h,w,h});
+      }else if(before.length===1&&after.length===1){
+        setMapView({...panStart.view,x:panStart.view.x-(after[0].x-before[0].x)/rect.width*panStart.view.w,y:panStart.view.y-(after[0].y-before[0].y)/rect.height*panStart.view.h});
+      }
+    });
+    const end=e=>{touchPoints.delete(e.pointerId);panStart=touchPoints.size?{view:{...mapView},points:new Map(touchPoints)}:null;};
+    svg.addEventListener("pointerup",end);svg.addEventListener("pointercancel",end);
+  }
+  function renderRegions() {
+    $("region-list").innerHTML=REGIONS.map(r=>{
+      const owned=state.unlockedRegions.includes(r.id),can=state.balance>=r.price;
+      return `<article class="region-row"><div><strong>${escapeHtml(r.label)}</strong><span>${r.cities.length} Städte</span></div>${owned?'<span class="tag green">Freigeschaltet</span>':`<button class="button ${can?'button-primary':'button-secondary'}" data-unlock-region="${r.id}" ${can?'':'disabled'}>${money(r.price)}<small>${can?'Freischalten':`fehlen ${money(r.price-state.balance)}`}</small></button>`}</article>`;
+    }).join("");
+  }
   function buildMap() {
     const svg = $("map");
     const land = BAVARIA_OUTLINE.map(([lat, lon]) => { const p = project(lat, lon); return `${p.x},${p.y}`; }).join(" ");
     // Straßen: jede Stadt mit ihren 2–3 nächsten Nachbarn verbinden
     const roads = new Set();
-    cities.forEach((a) => {
-      cities.filter((b) => b !== a).sort((b, c) => distances[a][b] - distances[a][c]).slice(0, 3)
+    citiesFor(state).forEach((a) => {
+      citiesFor(state).filter((b) => b !== a).sort((b, c) => distances[a][b] - distances[a][c]).slice(0, 3)
         .forEach((b) => roads.add([a, b].sort().join("|")));
     });
     const roadLines = Array.from(roads).map((key) => {
@@ -1095,7 +1185,7 @@
       return `<line x1="${pa.x}" y1="${pa.y}" x2="${pb.x}" y2="${pb.y}"/>`;
     }).join("");
     const labelPos = { tr: [-11, -9, "start"], r: [9, 4, "start"], l: [-9, 4, "end"], t: [0, -10, "middle"], b: [0, 17, "middle"] };
-    const nodes = CITY_GEO.map((c) => {
+    const nodes = ALL_CITY_GEO.filter(c=>state.unlockedRegions.includes(c.region)).map((c) => {
       const p = cityCoordinates[c.name];
       const [dx, dy, anchor] = labelPos[c.label] || labelPos.r;
       return `<g class="city-node" data-city="${escapeHtml(c.name)}" role="button" tabindex="0" aria-label="${escapeHtml(c.name)} auswählen">
@@ -1106,12 +1196,14 @@
       </g>`;
     }).join("");
     // viewBox an die Umrisslinie anpassen (mit etwas Rand für Beschriftungen)
-    const pts = BAVARIA_OUTLINE.map(([lat, lon]) => project(lat, lon));
+    const pts = [...BAVARIA_OUTLINE.map(([lat, lon]) => project(lat, lon)), ...ALL_CITY_GEO.filter(c=>state.unlockedRegions.includes(c.region)).map(c=>project(c.lat,c.lon))];
     const minX = Math.min(...pts.map((p) => p.x)) - 6;
     const minY = Math.min(...pts.map((p) => p.y)) - 6;
     const maxX = Math.max(...pts.map((p) => p.x)) + 6;
     const maxY = Math.max(...pts.map((p) => p.y)) + 6;
-    svg.setAttribute("viewBox", `${minX} ${minY} ${maxX - minX} ${maxY - minY}`);
+    mapBounds={x:minX,y:minY,w:maxX-minX,h:maxY-minY};
+    if (!mapView) mapView={...mapBounds};
+    svg.setAttribute("viewBox", viewBoxText());
     svg.innerHTML = `<title>Stilisierte Karte von Bayern</title>
       <polygon class="map-land" points="${land}"/>
       <g class="map-roads" aria-hidden="true">${roadLines}</g>
@@ -1310,7 +1402,7 @@
       </article>`;
     }).join("");
 
-    const free = cities.filter((c) => !warehouseAt(c));
+    const free = citiesFor(state).filter((c) => !warehouseAt(c));
     const missing = WAREHOUSE_BUILD_PRICE - state.balance;
     const build = free.length ? `
       <div class="card">
@@ -1675,6 +1767,7 @@
     selectedCity = cities.includes(state.selectedCity) ? state.selectedCity : activeVehicle().city;
     newOfferIds.clear();
     renamingVehicleId = null;
+    buildMap(); fitMap();
     closeSheet();
     lastTickReal = performance.now();
   }
@@ -1751,6 +1844,10 @@
 
     document.addEventListener("click", (event) => {
       const t = event.target;
+      const unlock=t.closest("[data-unlock-region]");
+      if(unlock){mutate(()=>unlockRegion(unlock.dataset.unlockRegion));return;}
+      const mapBtn=t.closest("[data-map-control]");
+      if(mapBtn){const action=mapBtn.dataset.mapControl;if(action==='fit')fitMap();else zoomMap(action==='in'?1/1.4:1.4);return;}
       if (t.closest("[data-build-warehouse]")) { const c = $("build-city"); if (c) mutate(() => buildWarehouse(c.value)); return; }
       const up = t.closest("[data-upgrade-warehouse]");
       if (up) { mutate(() => upgradeWarehouse(up.dataset.upgradeWarehouse)); return; }
@@ -1804,6 +1901,7 @@
     $("new-game").addEventListener("click", () => {
       if (!window.confirm("Neues Spiel starten? Der aktuelle Spielstand wird überschrieben.")) return;
       state = createNewGame();
+      buildMap(); fitMap();
       selectedVehicleId = state.vehicles[0].id;
       selectedCity = state.vehicles[0].city;
       newOfferIds.clear();
@@ -1821,6 +1919,7 @@
   }
 
   buildMap();
+  setupMapGestures();
   connectEvents();
   render();
   persist();
