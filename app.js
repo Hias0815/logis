@@ -1,7 +1,10 @@
 (() => {
   "use strict";
 
-  // ===== Logistikspiel V0.62 =====
+  // ===== Logistikspiel V0.64 =====
+  // A: Sonderaufträge mit einer Abholung und 2-3 Lieferorten. B: Regionen direkt auf der Karte.
+  // C: Stadt-Popup. D: Sattelzug mit 34 Paletten.
+  // TODO spätere Version: Tourenplanung mit mehreren aufeinanderfolgenden Fahrtzielen.
   // Neu in V0.62: langsamere Spielzeit (Fahrten dauern bei ▶ etwa 5× so lange), Be-/Entladen in Echtzeit unverändert,
   // ▶▶ = 5-fache Geschwindigkeit.
   // Neu in V0.61: Spielstand als Datei exportieren und importieren (inkl. Übernahme älterer Versionen).
@@ -14,19 +17,19 @@
   // Lager in Ingolstadt.
   // Normale Aufträge gehen von A nach B; der Spieler kombiniert sie selbst. Sonderaufträge (A + B → C) sind die Ausnahme.
 
-  const GAME_VERSION = "V0.63";
-  const SAVE_KEY = "logis-save-v063";
+  const GAME_VERSION = "V0.64";
+  const SAVE_KEY = "logis-save-v064";
   // Ältere Speicherstände (nur zum Übernehmen)
-  const LEGACY_KEYS = ["logis-save-v06", "logis-save-v05", "logis-save-v04", "alpenlogistik-save-v032", "alpenlogistik-save-v031", "alpenlogistik-save-v3", "alpenlogistik-save-v2", "alpenlogistik-save-v1"];
+  const LEGACY_KEYS = ["logis-save-v063", "logis-save-v06", "logis-save-v05", "logis-save-v04", "alpenlogistik-save-v032", "alpenlogistik-save-v031", "alpenlogistik-save-v3", "alpenlogistik-save-v2", "alpenlogistik-save-v1"];
   const BACKUP_KEY = "logis-save-backup";
   const PRE_IMPORT_KEY = "logis-save-before-import"; // Sicherung des Spielstands vor dem letzten Import
   const EXPORT_FORMAT = "logis-save";               // Kennung der Exportdatei
   const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
-  const SAVE_VERSION = 9; // interne Spielstandversion (V0.6 / V0.61 – Export ändert das Format nicht)
+  const SAVE_VERSION = 10; // interne Spielstandversion V0.64
   // Wichtig für spätere Versionen: Bei jeder Formatänderung SAVE_VERSION erhöhen und eine
   // migrateVxtoVy-Funktion in upgradeSave() ergänzen. Alte Migrationen nie entfernen –
   // nur so lassen sich exportierte Spielstände aus älteren Versionen weiter importieren.
-  const SAVE_VERSION_LABELS = { 1: "V0.1", 2: "V0.2", 3: "V0.3", 4: "V0.31", 5: "V0.32", 6: "V0.4", 7: "V0.5", 8: "V0.6", 9: "V0.63" };
+  const SAVE_VERSION_LABELS = { 1: "V0.1", 2: "V0.2", 3: "V0.3", 4: "V0.31", 5: "V0.32", 6: "V0.4", 7: "V0.5", 8: "V0.6", 9: "V0.63", 10: "V0.64" };
   const START_WAREHOUSE_CAPACITY = 20;
   const WAREHOUSE_CITY = "Ingolstadt";  // zentraler Standort; hier werden auch neue Fahrzeuge ausgeliefert
   const ORDER_PREFIX = "T";             // Auftragsnummern: T-1001 …
@@ -162,7 +165,8 @@
 
   const vehicleTypes = {
     van: { label: "Kleiner Transporter", name: "Transporter", short: "T", capacity: 4, costPerKm: 1.2, speedKmh: 75, price: 6000, dailyCost: 120 },
-    truck: { label: "Großer Lkw", name: "Lkw", short: "LK", capacity: 20, costPerKm: 2.1, speedKmh: 60, price: 18000, dailyCost: 300 }
+    truck: { label: "Großer Lkw", name: "Lkw", short: "LK", capacity: 20, costPerKm: 2.1, speedKmh: 60, price: 18000, dailyCost: 300 },
+    semi: { label: "Sattelzug", name: "Sattelzug", short: "SZ", capacity: 34, costPerKm: 2.8, speedKmh: 85, price: 45000, dailyCost: 450 }
   };
   // Wiederverkaufswert: sofort 20 % Abschlag, danach 1 % pro Spieltag, mindestens 30 % des Kaufpreises
   const RESALE_START = 0.8;
@@ -202,39 +206,41 @@
     const available = citiesFor(target);
     const special = options.special ?? Math.random() < SPECIAL_ORDER_CHANCE;
     const first = options.from || pick(available);
-    const stopCount = special ? (Math.random() < 0.3 ? 3 : 2) : 1;
-    const nearby = shuffle(available.filter((c) => c !== first && distances[first][c] <= MAX_PICKUP_SPREAD_KM));
-    const stopCities = [first, ...nearby.slice(0, stopCount - 1)];
-    const destination = pick(available.filter((c) => !stopCities.includes(c) && distances[first][c] >= 60));
-
-    let counts;
-    if (special) {
-      counts = stopCities.map(() => randInt(2, 7));
-      while (counts.reduce((a, b) => a + b, 0) > MAX_ORDER_PALLETS) counts = counts.map((n) => Math.max(1, n - 1));
-    } else {
-      // 40 % kleine Aufträge (passen in den Transporter), sonst 5–12 Paletten.
-      // Bewusst unter 20, damit sich mehrere Aufträge im Lkw kombinieren lassen.
-      counts = [Math.random() < 0.4 ? randInt(1, 4) : randInt(5, 12)];
-    }
-
     const id = `${ORDER_PREFIX}-${target.nextOrderNumber++}`;
-    let palletNo = 0;
     const pallets = [];
-    stopCities.forEach((city, i) => {
-      for (let k = 0; k < counts[i]; k++) {
-        palletNo++;
-        pallets.push({ id: `${id}-P${String(palletNo).padStart(2, "0")}`, from: city, status: "waiting", city, vehicleId: null });
+    let stops, destination, destinations, reward;
+    if (special) {
+      // Sonderauftrag: einmal vollständig laden, an 2–3 Orten in beliebiger Reihenfolge abliefern.
+      const count = Math.random() < 0.3 ? 3 : 2;
+      const choices = shuffle(available.filter(c => c !== first && distances[first][c] >= 60));
+      destinations = choices.slice(0,count);
+      const quantities = destinations.map(() => randInt(2,7));
+      while (quantities.reduce((a,b)=>a+b,0)>MAX_ORDER_PALLETS) {
+        const i=quantities.findIndex(q=>q>2); if(i<0)break; quantities[i]--;
       }
-    });
-
-    const cargoKm = pallets.reduce((sum, p) => sum + distances[p.from][destination], 0);
-    const factor = 0.9 + Math.random() * 0.35;
-    const bonus = special ? stopCities.length * SPECIAL_STOP_BONUS : 0;
-    const reward = Math.round((cargoKm * REWARD_PER_PALLET_KM + bonus + REWARD_BASE) * factor / 10) * 10;
+      let n=0;
+      destinations.forEach((city,i)=>{
+        for(let k=0;k<quantities[i];k++) {
+          n++;
+          pallets.push({id:`${id}-P${String(n).padStart(2,"0")}`,from:first,to:city,status:"waiting",city:first,vehicleId:null});
+        }
+      });
+      stops=[{city:first,count:pallets.length}];
+      destination=destinations[0]; // Kompatibilitätsfeld; für Sonderaufträge zählt p.to
+    } else {
+      destination=pick(available.filter(c=>c!==first && distances[first][c]>=60));
+      const quantity=Math.random()<0.4?randInt(1,4):randInt(5,12);
+      for(let k=0;k<quantity;k++)pallets.push({id:`${id}-P${String(k+1).padStart(2,"0")}`,from:first,to:destination,status:"waiting",city:first,vehicleId:null});
+      stops=[{city:first,count:quantity}];
+      destinations=[destination];
+    }
+    const cargoKm=pallets.reduce((sum,p)=>sum+distances[first][p.to],0);
+    const bonus=special?destinations.length*SPECIAL_STOP_BONUS:0;
+    reward=Math.round((cargoKm*REWARD_PER_PALLET_KM+bonus+REWARD_BASE)*(0.9+Math.random()*0.35)/10)*10;
     const now = target.clock.minutes;
     return {
-      id, destination, reward, special,
-      stops: stopCities.map((city, i) => ({ city, count: counts[i] })),
+      id, destination, destinations, reward, special, specialMode: special ? "multiDrop" : null,
+      stops,
       createdAt: now,
       expiresAt: now + randInt(OFFER_MIN_LIFETIME, OFFER_MAX_LIFETIME),
       pallets
@@ -297,7 +303,7 @@
     state.unlockedRegions.push(id);
     // Neue Angebote aus der Region ergänzen, ohne bestehende Aufträge zu ändern.
     for (let i=0;i<2;i++) state.orders.push(generateOrder(state,{from:pick(r.cities)[0],special:false}));
-    buildMap(); fitMap();
+    buildMap(); fitMap(); closeCityPopup();
     showMessage(`${r.label} freigeschaltet: ${r.cities.length} neue Städte und neue Aufträge.`);
     return true;
   }
@@ -341,9 +347,10 @@
       if (!order || typeof order.id !== "string" || !Array.isArray(order.pallets) || order.pallets.length === 0) { errors.push("Auftrag ungültig"); return; }
       if (!Array.isArray(order.stops) || order.stops.length === 0 || order.stops.some((s) => !cities.includes(s?.city))) errors.push(`Abholorte ${order.id}`);
       if (!cities.includes(order.destination) || !isNum(order.reward)) errors.push(`Auftrag ${order.id}`);
+      if (order.specialMode === "multiDrop" && (!Array.isArray(order.destinations) || order.destinations.length<2 || order.destinations.some(c=>!cities.includes(c)))) errors.push(`Lieferziele ${order.id}`);
       order.pallets.forEach((p) => {
         if (!PALLET_STATUSES.includes(p?.status)) errors.push(`Palette ${p?.id}`);
-        if (!cities.includes(p?.from) || !cities.includes(p?.city)) errors.push(`Palettenort ${p?.id}`);
+                  if (!cities.includes(p?.from) || !cities.includes(p?.to) || !cities.includes(p?.city)) errors.push(`Palettenort ${p?.id}`);
         if (p?.status === "vehicle" && !vehicleIds.has(p.vehicleId)) errors.push(`Palette ${p.id} ohne Fahrzeug`);
         if (p?.status === "warehouse") {
           if (!whCities.has(p.city)) errors.push(`Palette ${p.id} in unbekanntem Lager`);
@@ -456,6 +463,16 @@
     data.totals.region=0;
     return data;
   }
+  function migrateV9toV10(data) {
+    data.version=10;
+    // Alte Sonderaufträge behalten ihre bisherige Mehrfach-Abholung, auch wenn bereits angefangen.
+    (data.orders||[]).forEach(o=>{
+      o.specialMode=o.special && o.stops?.length>1 ? "legacyPickup" : null;
+      o.destinations=o.specialMode==="legacyPickup" ? [o.destination] : [o.destination];
+      o.pallets.forEach(p=>{if(!p.to)p.to=o.destination;});
+    });
+    return data;
+  }
   // Bringt einen Spielstand beliebiger älterer Version auf den aktuellen Stand und prüft ihn.
   // Wird beim Laden aus dem Browser-Speicher UND beim Import einer Datei verwendet.
   function upgradeSave(data) {
@@ -470,6 +487,7 @@
     if (data.version === 6) data = migrateV6toV7(data);
     if (data.version === 7) data = migrateV7toV8(data);
     if (data.version === 8) data = migrateV8toV9(data);
+    if (data.version === 9) data = migrateV9toV10(data);
     if (data.version !== SAVE_VERSION) throw new Error(`Unbekannte Version ${data.version}`);
     if (!data.stats) data.stats = { completed: 0, expired: 0 };
     const errors = validateState(data);
@@ -526,7 +544,10 @@
   function isIdle(vehicle) { return vehicle.status === "idle"; }
   function isOffer(order) { return order.pallets.every((p) => p.status === "waiting"); }
   function offers() { return state.orders.filter(isOffer); }
-  function routeTitle(order) { return `${order.stops.map((s) => s.city).join(" + ")} → ${order.destination}`; }
+  function isMultiDrop(o) { return o.specialMode === "multiDrop"; }
+  function palletTarget(p,o) { return p.to || o.destination; }
+  function orderTargets(o) { return isMultiDrop(o) ? o.destinations : [o.destination]; }
+  function routeTitle(order) { return isMultiDrop(order) ? `${order.stops[0].city} → ${order.destinations.join(" + ")}` : `${order.stops.map(s=>s.city).join(" + ")} → ${order.destination}`; }
 
   function palletsOnVehicle(vehicleId) {
     return state.orders.flatMap((o) => o.pallets.filter((p) => p.status === "vehicle" && p.vehicleId === vehicleId));
@@ -549,6 +570,10 @@
   // Kürzeste Reihenfolge der Abholorte (bei max. 3 Stopps: alle Varianten probieren)
   function bestRouteKm(order) {
     const permutations = (list) => list.length <= 1 ? [list] : list.flatMap((x, i) => permutations([...list.slice(0, i), ...list.slice(i + 1)]).map((p) => [x, ...p]));
+    if(isMultiDrop(order)) {
+      const stops=order.destinations;
+      return Math.min(...permutations(stops).map(perm=>distances[order.stops[0].city][perm[0]]+perm.slice(1).reduce((km,c,i)=>km+distances[perm[i]][c],0)));
+    }
     const stops = order.stops.map((s) => s.city);
     return Math.min(...permutations(stops).map((perm) => {
       let km = 0;
@@ -790,7 +815,7 @@
     newOfferIds.delete(order.id);
     startHandling(vehicle, amount);
     const restStops = openStops(order).map((s) => s.city);
-    const next = restStops.length ? ` Noch abzuholen: ${restStops.join(", ")}.` : ` Alles abgeholt – weiter nach ${order.destination}.`;
+    const next = restStops.length ? ` Noch abzuholen: ${restStops.join(", ")}.` : ` Alles abgeholt – weiter nach ${orderTargets(order).join(", ")}.`;
     showMessage(`${plural(amount, "Palette", "Paletten")} aus ${order.id} werden geladen.${next}${pausedHint()}`);
     return true;
   }
@@ -798,10 +823,10 @@
   function deliverOrder(vehicle, orderId) {
     if (!requireIdle(vehicle)) return false;
     const order = getOrder(orderId);
-    if (!order || vehicle.city !== order.destination) return fail("Zustellung hier nicht möglich.");
-    const cargo = order.pallets.filter((p) => p.status === "vehicle" && p.vehicleId === vehicle.id);
+    if (!order || !orderTargets(order).includes(vehicle.city)) return fail("Zustellung hier nicht möglich.");
+    const cargo = order.pallets.filter((p) => p.status === "vehicle" && p.vehicleId === vehicle.id && palletTarget(p,order) === vehicle.city);
     if (!cargo.length) return fail("Keine passenden Paletten geladen.");
-    cargo.forEach((p) => { p.status = "delivered"; p.vehicleId = null; p.city = order.destination; });
+    cargo.forEach((p) => { p.status = "delivered"; p.vehicleId = null; p.city = vehicle.city; });
     startHandling(vehicle, cargo.length);
     if (order.pallets.every((p) => p.status === "delivered")) {
       book("revenue", order.reward, `${order.id} zugestellt (${routeTitle(order)})`);
@@ -818,7 +843,7 @@
   function storeInWarehouse(vehicle, orderId) {
     if (!requireIdle(vehicle)) return false;
     if (!warehouseAt(vehicle.city)) return fail(`In ${vehicle.city} gibt es kein eigenes Lager.`);
-    const cargo = palletsOnVehicle(vehicle.id).filter((p) => orderIdOfPallet(p) === orderId);
+    const cargo = palletsOnVehicle(vehicle.id).filter((p) => orderIdOfPallet(p) === orderId && palletTarget(p,getOrder(orderId)) !== vehicle.city);
     const amount = Math.min(cargo.length, warehouseFree(vehicle.city));
     if (amount <= 0) return fail("Nichts einzulagern oder Lager voll.");
     cargo.slice(0, amount).forEach((p) => { p.status = "warehouse"; p.vehicleId = null; p.city = vehicle.city; });
@@ -974,7 +999,9 @@
     const cargoGroups = groupByOrder(palletsOnVehicle(vehicle.id));
     const actions = [];
 
-    cargoGroups.filter((g) => g.order.destination === city).forEach(({ order, pallets }) => {
+    cargoGroups.filter(g=>orderTargets(g.order).includes(city)).forEach(({ order, pallets }) => {
+      pallets=pallets.filter(p=>palletTarget(p,order)===city);
+      if(!pallets.length)return;
       const completes = order.pallets.filter((p) => p.status !== "delivered").length === pallets.length;
       actions.push({ style: "button-accent", label: `Zustellen ${order.id}`, sub: `${plural(pallets.length, "Palette", "Paletten")}${completes ? ` · +${money(order.reward)}` : " · Teillieferung"}`, run: () => deliverOrder(vehicle, order.id) });
     });
@@ -986,14 +1013,14 @@
         const amount = Math.min(waiting, free);
         const stopNo = order.stops.findIndex((s) => s.city === city) + 1;
         const stopInfo = order.special ? ` · Stopp ${stopNo}/${order.stops.length}` : "";
-        actions.push({ style: "button-primary", label: `${order.special ? "★ " : ""}Laden ${order.id}`, sub: `${amount}${amount < waiting ? ` von ${waiting}` : ""} Pal.${stopInfo} → ${order.destination}`, run: () => loadAtStop(vehicle, order.id) });
+        actions.push({ style: "button-primary", label: `${order.special ? "★ " : ""}Laden ${order.id}`, sub: `${amount}${amount < waiting ? ` von ${waiting}` : ""} Pal.${stopInfo} → ${orderTargets(order).join(", ")}`, run: () => loadAtStop(vehicle, order.id) });
       });
     }
 
     if (warehouseAt(city)) {
       const whFree = warehouseFree(city);
       if (whFree > 0) {
-        cargoGroups.filter((g) => g.order.destination !== city).forEach(({ order, pallets }) => {
+        cargoGroups.filter((g) => g.pallets.some(p=>palletTarget(p,g.order)!==city)).forEach(({ order, pallets }) => {
           const amount = Math.min(pallets.length, whFree);
           actions.push({ style: "button-secondary", label: `Einlagern ${order.id}`, sub: `${amount} Pal. ins Lager`, run: () => storeInWarehouse(vehicle, order.id) });
         });
@@ -1001,7 +1028,7 @@
       if (free > 0) {
         groupByOrder(palletsInWarehouse(city)).forEach(({ order, pallets }) => {
           const amount = Math.min(pallets.length, free);
-          actions.push({ style: "button-secondary", label: `Auslagern ${order.id}`, sub: `${amount} Pal. → ${order.destination}`, run: () => takeFromWarehouse(vehicle, order.id) });
+          actions.push({ style: "button-secondary", label: `Auslagern ${order.id}`, sub: `${amount} Pal. → ${orderTargets(order).join(", ")}`, run: () => takeFromWarehouse(vehicle, order.id) });
         });
       }
     }
@@ -1017,8 +1044,8 @@
     const cargoGroups = groupByOrder(palletsOnVehicle(vehicle.id));
     return citiesFor(state).filter((c) => c !== vehicle.city).map((city) => {
       const tags = [];
-      cargoGroups.filter((g) => g.order.destination === city)
-        .forEach((g) => tags.push({ cls: "green", text: `Ziel ${g.order.id} · ${g.pallets.length} Pal.` }));
+      cargoGroups.filter(g=>orderTargets(g.order).includes(city))
+        .forEach(g=>{const n=g.pallets.filter(p=>palletTarget(p,g.order)===city).length;if(n)tags.push({cls:"green",text:`Ziel ${g.order.id} · ${n} Pal.`});});
       state.orders.forEach((o) => {
         const waiting = waitingAt(o, city).length;
         if (!waiting) return;
@@ -1142,7 +1169,7 @@
   function setupMapGestures() {
     const svg=$("map");
     svg.addEventListener("wheel",e=>{e.preventDefault();zoomMap(e.deltaY>0?1.2:1/1.2)},{passive:false});
-    svg.addEventListener("pointerdown",e=>{svg.setPointerCapture(e.pointerId);touchPoints.set(e.pointerId,{x:e.clientX,y:e.clientY});panStart={view:{...mapView},points:new Map(touchPoints)};});
+    svg.addEventListener("pointerdown",e=>{touchPoints.set(e.pointerId,{x:e.clientX,y:e.clientY});panStart={view:{...mapView},points:new Map(touchPoints)};});
     svg.addEventListener("pointermove",e=>{
       if(!touchPoints.has(e.pointerId))return;
       touchPoints.set(e.pointerId,{x:e.clientX,y:e.clientY});
@@ -1163,15 +1190,42 @@
     const end=e=>{touchPoints.delete(e.pointerId);panStart=touchPoints.size?{view:{...mapView},points:new Map(touchPoints)}:null;};
     svg.addEventListener("pointerup",end);svg.addEventListener("pointercancel",end);
   }
+  function openRegionPopup(id) {
+    const r=REGIONS.find(x=>x.id===id);if(!r)return;
+    const can=state.balance>=r.price;
+    $("city-popup-title").textContent=r.label;
+    $("city-popup-body").innerHTML=`<div class="card"><h2>🔒 Region gesperrt</h2><p>${r.cities.length} Städte warten auf dich.</p><div class="row"><span>Freischaltpreis</span><strong>${money(r.price)}</strong></div><button class="button button-primary button-block" data-unlock-region="${r.id}" ${can?'':'disabled'}>${can?'Region freischalten':`Es fehlen ${money(r.price-state.balance)}`}</button></div>`;
+    $("city-popup").hidden=false;$("city-popup-backdrop").hidden=false;
+  }
   function renderRegions() {
+    if(!$("region-list"))return;
     $("region-list").innerHTML=REGIONS.map(r=>{
       const owned=state.unlockedRegions.includes(r.id),can=state.balance>=r.price;
       return `<article class="region-row"><div><strong>${escapeHtml(r.label)}</strong><span>${r.cities.length} Städte</span></div>${owned?'<span class="tag green">Freigeschaltet</span>':`<button class="button ${can?'button-primary':'button-secondary'}" data-unlock-region="${r.id}" ${can?'':'disabled'}>${money(r.price)}<small>${can?'Freischalten':`fehlen ${money(r.price-state.balance)}`}</small></button>`}</article>`;
     }).join("");
   }
+  function convexHull(points) {
+    const ps=[...points].sort((a,b)=>a.x-b.x||a.y-b.y);
+    const cross=(o,a,b)=>(a.x-o.x)*(b.y-o.y)-(a.y-o.y)*(b.x-o.x);
+    const lo=[],hi=[];
+    for(const p of ps){while(lo.length>1&&cross(lo[lo.length-2],lo[lo.length-1],p)<=0)lo.pop();lo.push(p);}
+    for(const p of [...ps].reverse()){while(hi.length>1&&cross(hi[hi.length-2],hi[hi.length-1],p)<=0)hi.pop();hi.push(p);}
+    return lo.slice(0,-1).concat(hi.slice(0,-1));
+  }
+  function regionPolygon(region) {
+    if(region.id==="BY")return BAVARIA_OUTLINE.map(([lat,lon])=>project(lat,lon));
+    const pts=region.cities.map(([,lat,lon])=>project(lat,lon));
+    const hull=convexHull(pts),cx=pts.reduce((s,p)=>s+p.x,0)/pts.length,cy=pts.reduce((s,p)=>s+p.y,0)/pts.length;
+    return hull.map(p=>{const dx=p.x-cx,dy=p.y-cy,len=Math.hypot(dx,dy)||1;return{x:p.x+dx/len*25,y:p.y+dy/len*25};});
+  }
   function buildMap() {
     const svg = $("map");
-    const land = BAVARIA_OUTLINE.map(([lat, lon]) => { const p = project(lat, lon); return `${p.x},${p.y}`; }).join(" ");
+    const regions=REGIONS.map(r=>{
+      const owned=state.unlockedRegions.includes(r.id),poly=regionPolygon(r),points=poly.map(p=>`${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+      const center={x:poly.reduce((s,p)=>s+p.x,0)/poly.length,y:poly.reduce((s,p)=>s+p.y,0)/poly.length};
+      const lock=owned?'':`<g class="region-lock" data-locked-region="${r.id}" role="button" tabindex="0" aria-label="${escapeHtml(r.label)} freischalten"><circle cx="${center.x}" cy="${center.y}" r="19"/><text x="${center.x}" y="${center.y-2}" text-anchor="middle">🔒</text><text class="region-label" x="${center.x}" y="${center.y+11}" text-anchor="middle">${escapeHtml(r.label)}</text></g>`;
+      return `<g class="region-area ${owned?'is-open':'is-locked'} region-${r.id}"><polygon points="${points}" data-locked-region="${owned?'':r.id}"/>${lock}</g>`;
+    }).join("");
     // Straßen: jede Stadt mit ihren 2–3 nächsten Nachbarn verbinden
     const roads = new Set();
     citiesFor(state).forEach((a) => {
@@ -1196,7 +1250,7 @@
       </g>`;
     }).join("");
     // viewBox an die Umrisslinie anpassen (mit etwas Rand für Beschriftungen)
-    const pts = [...BAVARIA_OUTLINE.map(([lat, lon]) => project(lat, lon)), ...ALL_CITY_GEO.filter(c=>state.unlockedRegions.includes(c.region)).map(c=>project(c.lat,c.lon))];
+          const pts = REGIONS.flatMap(r=>regionPolygon(r));
     const minX = Math.min(...pts.map((p) => p.x)) - 6;
     const minY = Math.min(...pts.map((p) => p.y)) - 6;
     const maxX = Math.max(...pts.map((p) => p.x)) + 6;
@@ -1204,8 +1258,8 @@
     mapBounds={x:minX,y:minY,w:maxX-minX,h:maxY-minY};
     if (!mapView) mapView={...mapBounds};
     svg.setAttribute("viewBox", viewBoxText());
-    svg.innerHTML = `<title>Stilisierte Karte von Bayern</title>
-      <polygon class="map-land" points="${land}"/>
+          svg.innerHTML = `<title>Logistikkarte mit freischaltbaren Regionen</title>
+        ${regions}
       <g class="map-roads" aria-hidden="true">${roadLines}</g>
       <g id="trip-lines" aria-hidden="true"></g>
       ${nodes}
@@ -1214,7 +1268,7 @@
 
   function renderMap() {
     const vehicle = activeVehicle();
-    const targets = new Set(groupByOrder(palletsOnVehicle(vehicle.id)).map((g) => g.order.destination));
+    const targets = new Set(groupByOrder(palletsOnVehicle(vehicle.id)).flatMap(g=>g.pallets.map(p=>palletTarget(p,g.order))));
     document.querySelectorAll(".city-node").forEach((node) => {
       const city = node.dataset.city;
       const on = city === selectedCity;
@@ -1269,7 +1323,7 @@
     const vehicle = activeVehicle();
     const here = state.vehicles.filter((v) => v.status !== "driving" && v.city === city);
     const pickups = state.orders.filter((o) => waitingAt(o, city).length > 0);
-    const deliveries = state.orders.filter((o) => o.destination === city);
+    const deliveries = state.orders.filter(o=>orderTargets(o).includes(city));
     const line = (o, text) => `<div class="row"><span>${o.id} · ${text}</span><strong>${money(o.reward)}</strong></div>`;
 
     let driveButton = "";
@@ -1285,14 +1339,34 @@
         <h2>${escapeHtml(city)}${warehouseAt(city) ? `<span class="tag amber">Lager ${palletsInWarehouse(city).length}/${warehouseAt(city).capacity}</span>` : ""}</h2>
         ${driveButton}
         <div class="city-section"><h3>Fahrzeuge hier</h3>${here.length ? here.map((v) => `<div class="row"><span>${escapeHtml(v.name)}</span>${statusTag(v)}</div>`).join("") : '<div class="empty">Keine</div>'}</div>
-        <div class="city-section"><h3>Abholung hier</h3>${pickups.length ? pickups.map((o) => line(o, `${waitingAt(o, city).length} Pal. → ${escapeHtml(o.destination)}`)).join("") : '<div class="empty">Keine</div>'}</div>
+        <div class="city-section"><h3>Abholung hier</h3>${pickups.length ? pickups.map((o) => line(o, `${waitingAt(o, city).length} Pal. → ${escapeHtml(orderTargets(o).join(", "))}`)).join("") : '<div class="empty">Keine</div>'}</div>
         <div class="city-section"><h3>Lieferungen hierher</h3>${deliveries.length ? deliveries.map((o) => line(o, `von ${escapeHtml(o.stops.map((s) => s.city).join(" + "))}`)).join("") : '<div class="empty">Keine</div>'}</div>
       </div>`;
   }
 
+  function openCityPopup(city) {
+    selectedCity=city;
+    renderCityInfo(); renderMap();
+    $("city-popup-body").innerHTML=$("city-info").innerHTML;
+    $("city-popup-title").textContent=city;
+    $("city-popup").hidden=false;
+    $("city-popup-backdrop").hidden=false;
+    $("city-popup-close").focus();
+  }
+  function closeCityPopup() { $("city-popup").hidden=true; $("city-popup-backdrop").hidden=true; }
   // Stoppliste eines Sonderauftrags: Abholorte mit Status, dann Ziel
   function stopsMarkup(order) {
     if (!order.special) return "";
+    if(isMultiDrop(order)) {
+      const origin=order.stops[0].city;
+      const remaining=order.pallets.filter(p=>p.status==="waiting").length;
+      const head=`<div class="stop"><span class="stop-num ${remaining?'':'done'}">${remaining?'A':'✓'}</span><span class="stop-main"><strong>${escapeHtml(origin)}</strong> · ${order.pallets.length} Paletten aufnehmen</span></div>`;
+      const targets=order.destinations.map((city,i)=>{
+        const ps=order.pallets.filter(p=>p.to===city),done=ps.filter(p=>p.status==="delivered").length;
+        return `<div class="stop"><span class="stop-num ${done===ps.length?'done':'dest'}">${done===ps.length?'✓':i+1}</span><span class="stop-main"><strong>${escapeHtml(city)}</strong> · ${ps.length} Paletten abliefern</span><span class="tag ${done===ps.length?'green':''}">${done}/${ps.length}</span></div>`;
+      }).join("");
+      return `<div class="stops">${head}${targets}</div>`;
+    }
     const rows = order.stops.map((stop, i) => {
       const fromHere = order.pallets.filter((p) => p.from === stop.city);
       const waiting = fromHere.filter((p) => p.status === "waiting").length;
@@ -1322,7 +1396,7 @@
       target = stops.sort((a, b) => distances[vehicle.city][a] - distances[vehicle.city][b])[0] || null;
     }
     const carrying = palletsOnVehicle(vehicle.id).some((p) => orderIdOfPallet(p) === order.id);
-    if (!target && carrying && vehicle.city !== order.destination) target = order.destination;
+    if (!target && carrying) target = orderTargets(order).find(c=>c!==vehicle.city && palletsOnVehicle(vehicle.id).some(p=>orderIdOfPallet(p)===order.id && palletTarget(p,order)===c)) || null;
     if (!target) return "";
     const cost = tripCost(vehicle, vehicle.city, target);
     if (state.balance < cost) return "";
@@ -1345,8 +1419,8 @@
       if (order.special) tags.unshift('<span class="tag special">★ Sonderauftrag</span>');
       if (count > vehicleTypes.van.capacity) tags.push('<span class="tag">Lkw empfohlen</span>');
       // Kombinationshilfe: gleiches Ziel wie die aktuelle Ladung des gewählten Fahrzeugs
-      const cargoTargets = new Set(groupByOrder(palletsOnVehicle(vehicle.id)).filter((g) => g.order.id !== order.id).map((g) => g.order.destination));
-      if (offer && cargoTargets.has(order.destination)) tags.push(`<span class="tag green">Gleiches Ziel wie Ladung ${escapeHtml(vehicle.name)}</span>`);
+      const cargoTargets = new Set(groupByOrder(palletsOnVehicle(vehicle.id)).filter(g=>g.order.id!==order.id).flatMap(g=>g.pallets.map(p=>palletTarget(p,g.order))));
+      if (offer && orderTargets(order).some(c=>cargoTargets.has(c))) tags.push(`<span class="tag green">Gleiches Ziel wie Ladung ${escapeHtml(vehicle.name)}</span>`);
       if (!offer) {
         tags.push('<span class="tag blue">In Arbeit</span>');
         if (onVehicles) tags.push(`<span class="tag">${onVehicles} im Fahrzeug</span>`);
@@ -1395,7 +1469,7 @@
         <div class="row"><span>Belegung</span><strong>${stored.length} / ${w.capacity} Paletten</strong></div>
         <div class="bar"><span style="width:${Math.min(100, stored.length / w.capacity * 100)}%"></span></div>
         ${groups.length ? `<div class="cargo-list">${groups.map(({ order, pallets }) =>
-          `<div class="cargo-item"><span>${order.id} → ${escapeHtml(order.destination)}</span><strong>${pallets.length} Pal.</strong></div>`).join("")}</div>` : '<div class="empty">Leer.</div>'}
+          `<div class="cargo-item"><span>${order.id} → ${escapeHtml(orderTargets(order).join(", "))}</span><strong>${pallets.length} Pal.</strong></div>`).join("")}</div>` : '<div class="empty">Leer.</div>'}
         <div class="row"><span>Fahrzeuge vor Ort</span><strong>${here.length ? here.map((v) => escapeHtml(v.name)).join(", ") : "keine"}</strong></div>
         ${upgrade}
         ${close}
@@ -1474,7 +1548,7 @@
         <div class="bar"><span style="width:${loaded.length / type.capacity * 100}%"></span></div>
         ${groups.length ? `<div class="cargo-list">${groups.map((g) => {
           const rest = openStops(g.order).map((s) => s.city);
-          return `<div class="cargo-item"><span>${g.order.id} → ${escapeHtml(g.order.destination)}${rest.length ? ` · noch ${escapeHtml(rest.join(", "))}` : ""}</span><strong>${g.pallets.length} Pal.</strong></div>`;
+          return `<div class="cargo-item"><span>${g.order.id} → ${escapeHtml(orderTargets(g.order).join(", "))}${rest.length ? ` · noch ${escapeHtml(rest.join(", "))}` : ""}</span><strong>${g.pallets.length} Pal.</strong></div>`;
         }).join("")}</div>` : ""}
         <div class="row"><span>Fixkosten</span><strong>${money(type.dailyCost)} / Tag</strong></div>
         <div class="row"><span>Aktueller Wert</span><strong>${money(resaleValue(v))}</strong></div>
@@ -1767,7 +1841,7 @@
     selectedCity = cities.includes(state.selectedCity) ? state.selectedCity : activeVehicle().city;
     newOfferIds.clear();
     renamingVehicleId = null;
-    buildMap(); fitMap();
+    buildMap(); fitMap(); closeCityPopup();
     closeSheet();
     lastTickReal = performance.now();
   }
@@ -1827,6 +1901,7 @@
   function driveTo(city) {
     const vehicle = activeVehicle();
     if (startTrip(vehicle, city)) {
+      closeCityPopup();
       closeSheet();
       persist();
       render();
@@ -1844,6 +1919,9 @@
 
     document.addEventListener("click", (event) => {
       const t = event.target;
+      if(t.closest("#city-popup-close") || t.closest("#city-popup-backdrop")){closeCityPopup();return;}
+      const locked=t.closest("[data-locked-region]");
+      if(locked && locked.dataset.lockedRegion){openRegionPopup(locked.dataset.lockedRegion);return;}
       const unlock=t.closest("[data-unlock-region]");
       if(unlock){mutate(()=>unlockRegion(unlock.dataset.unlockRegion));return;}
       const mapBtn=t.closest("[data-map-control]");
@@ -1881,16 +1959,17 @@
         return;
       }
       const cityNode = t.closest(".city-node");
-      if (cityNode) { selectedCity = cityNode.dataset.city; renderMap(); renderCityInfo(); return; }
+      if (cityNode) { openCityPopup(cityNode.dataset.city); return; }
       if (t.closest("#sheet-close") || t.closest("#sheet-backdrop")) closeSheet();
     });
     $("map").addEventListener("keydown", (e) => {
       const node = e.target.closest(".city-node");
-      if (node && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); selectedCity = node.dataset.city; renderMap(); renderCityInfo(); }
+      if (node && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openCityPopup(node.dataset.city); }
     });
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && renamingVehicleId) { cancelRename(); return; }
-      if (e.key === "Escape" && sheetOpen) closeSheet();
+              if (e.key === "Escape" && !$("city-popup").hidden) { closeCityPopup(); return; }
+        if (e.key === "Escape" && sheetOpen) closeSheet();
     });
     document.addEventListener("submit", (e) => {
       if (!e.target.closest(".rename-form")) return;
@@ -1901,7 +1980,7 @@
     $("new-game").addEventListener("click", () => {
       if (!window.confirm("Neues Spiel starten? Der aktuelle Spielstand wird überschrieben.")) return;
       state = createNewGame();
-      buildMap(); fitMap();
+      buildMap(); fitMap(); closeCityPopup();
       selectedVehicleId = state.vehicles[0].id;
       selectedCity = state.vehicles[0].city;
       newOfferIds.clear();
