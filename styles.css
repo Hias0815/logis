@@ -289,3 +289,13 @@ h1, h2, h3, p { margin: 0; }
 
 /* V0.64: Regionale Flächen und Popup */
 .region-area polygon{stroke-width:2;stroke-linejoin:round;cursor:pointer}.region-BY polygon{fill:#dfe9df;stroke:#c1d4c1}.region-BW polygon{fill:#d9e7f5;stroke:#b7cce1}.region-HE polygon{fill:#e9e1f2;stroke:#d0c2e1}.region-SN polygon{fill:#f2e3d4;stroke:#e1c6ac}.region-AT polygon{fill:#d9ebe6;stroke:#b8d7cd}.region-CZ polygon{fill:#e9e5d7;stroke:#d6cfb5}.region-area.is-locked polygon{fill:#e0e3e7;stroke:#b8c1cb;stroke-dasharray:6 4;opacity:.9}.region-lock{cursor:pointer}.region-lock circle{fill:#fff;stroke:#aeb8c4;stroke-width:1.5}.region-lock text{font-size:13px;pointer-events:none}.region-lock .region-label{font-size:7px;font-weight:750;fill:#5b6877}.city-popup{z-index:13}.city-popup~.sheet{z-index:11}#city-popup-backdrop{z-index:12}.city-popup .sheet-body{padding-bottom:10px}.city-popup .card{box-shadow:none}.city-popup .city-info{border:0;padding:0}.region-area.is-open polygon{pointer-events:none}
+
+/* V0.65: Bildschirmfläche konsequent für die Karte nutzen */
+.view[data-view="map"] { height:100%; min-height:0; display:flex; flex-direction:column; gap:8px; }
+.view[data-view="map"] .view-title { flex:0 0 auto; }
+.view[data-view="map"] .map-toolbar { flex:0 0 auto; }
+.view[data-view="map"] .map-card { flex:1 1 auto; min-height:300px; display:flex; flex-direction:column; overflow:hidden; padding:4px 4px 8px; }
+.view[data-view="map"] .bavaria-map { flex:1 1 auto; min-height:0; width:100%; height:100%; }
+.view[data-view="map"] .map-legend { flex:0 0 auto; padding-top:6px; }
+@media (max-height:700px) { .view[data-view="map"] .map-card { min-height:240px; } }
+.region-area polygon { stroke-width:1.6; }

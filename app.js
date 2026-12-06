@@ -17,7 +17,7 @@
   // Lager in Ingolstadt.
   // Normale Aufträge gehen von A nach B; der Spieler kombiniert sie selbst. Sonderaufträge (A + B → C) sind die Ausnahme.
 
-  const GAME_VERSION = "V0.64";
+  const GAME_VERSION = "V0.65";
   const SAVE_KEY = "logis-save-v064";
   // Ältere Speicherstände (nur zum Übernehmen)
   const LEGACY_KEYS = ["logis-save-v063", "logis-save-v06", "logis-save-v05", "logis-save-v04", "alpenlogistik-save-v032", "alpenlogistik-save-v031", "alpenlogistik-save-v3", "alpenlogistik-save-v2", "alpenlogistik-save-v1"];
@@ -1204,6 +1204,16 @@
       return `<article class="region-row"><div><strong>${escapeHtml(r.label)}</strong><span>${r.cities.length} Städte</span></div>${owned?'<span class="tag green">Freigeschaltet</span>':`<button class="button ${can?'button-primary':'button-secondary'}" data-unlock-region="${r.id}" ${can?'':'disabled'}>${money(r.price)}<small>${can?'Freischalten':`fehlen ${money(r.price-state.balance)}`}</small></button>`}</article>`;
     }).join("");
   }
+  // Vereinfachte, von den tatsächlichen geografischen Umrissen inspirierte Grenzlinien.
+  // Koordinaten sind (Breitengrad, Längengrad); bewusst keine aus Städten erzeugten Rechtecke.
+  const REGION_OUTLINES = {
+    BW: [[49.57,8.36],[49.62,8.85],[49.72,9.24],[49.78,9.64],[49.73,10.10],[49.47,10.38],[49.16,10.28],[48.89,10.33],[48.64,10.16],[48.37,10.23],[48.10,10.12],[47.85,9.97],[47.62,9.62],[47.52,9.16],[47.58,8.72],[47.58,8.18],[47.72,7.54],[48.06,7.56],[48.31,7.71],[48.54,7.80],[48.75,8.00],[49.03,8.09],[49.25,8.20],[49.45,8.11]],
+    HE: [[51.63,9.58],[51.50,10.11],[51.37,10.30],[51.15,10.16],[50.99,10.47],[50.82,10.25],[50.59,10.50],[50.40,10.21],[50.18,10.11],[50.07,9.69],[49.86,9.54],[49.99,9.10],[50.12,8.86],[50.04,8.46],[49.95,8.12],[50.19,8.00],[50.45,8.14],[50.67,8.06],[50.82,8.31],[51.05,8.27],[51.27,8.52],[51.39,9.00]],
+    TH: [[51.64,10.12],[51.57,10.72],[51.52,11.20],[51.48,11.79],[51.63,12.14],[51.45,12.59],[51.18,12.65],[50.98,12.35],[50.79,12.46],[50.63,12.20],[50.43,11.87],[50.39,11.34],[50.55,10.94],[50.38,10.57],[50.58,10.28],[50.88,10.12],[51.16,10.32],[51.35,10.21]],
+    SN: [[51.69,12.15],[51.62,12.75],[51.58,13.28],[51.64,13.80],[51.39,14.22],[51.14,14.75],[50.93,14.82],[50.76,14.46],[50.84,14.09],[50.61,13.89],[50.51,13.48],[50.57,13.02],[50.35,12.58],[50.43,12.14],[50.71,12.25],[50.98,12.38],[51.25,12.44]],
+    AT: [[47.57,9.53],[47.49,10.00],[47.30,10.16],[47.27,10.65],[47.08,10.82],[47.13,11.33],[46.91,11.79],[46.77,12.21],[46.66,12.73],[46.55,13.18],[46.59,13.72],[46.47,14.11],[46.47,14.67],[46.62,15.08],[46.66,15.57],[46.87,15.99],[47.01,16.45],[47.13,16.98],[47.48,16.76],[47.73,16.59],[47.84,16.20],[48.02,16.48],[48.24,16.95],[48.57,16.93],[48.73,16.45],[48.65,15.93],[48.85,15.49],[48.81,15.02],[48.61,14.62],[48.51,14.17],[48.71,13.82],[48.78,13.38],[48.57,13.03],[48.25,12.87],[48.03,12.53],[47.82,12.15],[47.71,11.66],[47.53,11.19],[47.60,10.69],[47.55,10.19]],
+    CZ: [[50.83,12.11],[50.98,12.61],[50.88,13.17],[50.94,13.71],[50.78,14.24],[50.89,14.69],[50.99,15.17],[50.88,15.63],[50.65,16.10],[50.37,16.52],[50.23,16.94],[49.97,17.28],[49.63,17.02],[49.41,16.63],[49.05,16.85],[48.76,16.61],[48.64,16.05],[48.79,15.51],[48.75,15.02],[48.61,14.54],[48.73,14.11],[48.57,13.62],[48.76,13.26],[49.02,12.93],[49.35,12.49],[49.72,12.39],[50.04,12.20],[50.36,12.05],[50.58,12.21]]
+  };
   function convexHull(points) {
     const ps=[...points].sort((a,b)=>a.x-b.x||a.y-b.y);
     const cross=(o,a,b)=>(a.x-o.x)*(b.y-o.y)-(a.y-o.y)*(b.x-o.x);
@@ -1213,18 +1223,30 @@
     return lo.slice(0,-1).concat(hi.slice(0,-1));
   }
   function regionPolygon(region) {
-    if(region.id==="BY")return BAVARIA_OUTLINE.map(([lat,lon])=>project(lat,lon));
-    const pts=region.cities.map(([,lat,lon])=>project(lat,lon));
-    const hull=convexHull(pts),cx=pts.reduce((s,p)=>s+p.x,0)/pts.length,cy=pts.reduce((s,p)=>s+p.y,0)/pts.length;
-    return hull.map(p=>{const dx=p.x-cx,dy=p.y-cy,len=Math.hypot(dx,dy)||1;return{x:p.x+dx/len*25,y:p.y+dy/len*25};});
+    if (region.id === "BY") return BAVARIA_OUTLINE.map(([lat,lon])=>project(lat,lon));
+    if (region.id === "HE") {
+      // Hessen und Thüringen als gemeinsame Spielregion, mit zwei geografischen Teilflächen.
+      return REGION_OUTLINES.HE.map(([lat,lon])=>project(lat,lon));
+    }
+    return (REGION_OUTLINES[region.id] || []).map(([lat,lon])=>project(lat,lon));
+  }
+  function regionPolygons(region) {
+    if(region.id === "HE") return [REGION_OUTLINES.HE,REGION_OUTLINES.TH].map(poly=>poly.map(([lat,lon])=>project(lat,lon)));
+    return [regionPolygon(region)];
   }
   function buildMap() {
     const svg = $("map");
     const regions=REGIONS.map(r=>{
-      const owned=state.unlockedRegions.includes(r.id),poly=regionPolygon(r),points=poly.map(p=>`${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
-      const center={x:poly.reduce((s,p)=>s+p.x,0)/poly.length,y:poly.reduce((s,p)=>s+p.y,0)/poly.length};
-      const lock=owned?'':`<g class="region-lock" data-locked-region="${r.id}" role="button" tabindex="0" aria-label="${escapeHtml(r.label)} freischalten"><circle cx="${center.x}" cy="${center.y}" r="19"/><text x="${center.x}" y="${center.y-2}" text-anchor="middle">🔒</text><text class="region-label" x="${center.x}" y="${center.y+11}" text-anchor="middle">${escapeHtml(r.label)}</text></g>`;
-      return `<g class="region-area ${owned?'is-open':'is-locked'} region-${r.id}"><polygon points="${points}" data-locked-region="${owned?'':r.id}"/>${lock}</g>`;
+      const owned=state.unlockedRegions.includes(r.id);
+      const polygons=regionPolygons(r);
+      const shapes=polygons.map(poly=>`<polygon points="${poly.map(p=>`${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}" data-locked-region="${owned?'':r.id}"/>`).join('');
+      const center= r.id==='BY' ? project(49.05,11.2) :
+        r.id==='HE' ? project(50.65,10.2) :
+        r.id==='AT' ? project(47.5,13.8) :
+        r.id==='CZ' ? project(49.9,14.5) :
+        r.id==='BW' ? project(48.6,8.9) : project(51.1,13.25);
+      const lock=owned?'':`<g class="region-lock" data-locked-region="${r.id}" role="button" tabindex="0" aria-label="${escapeHtml(r.label)} freischalten"><circle cx="${center.x}" cy="${center.y}" r="19"/><path d="M ${center.x-5} ${center.y-3} v-4 a5 5 0 0 1 10 0 v4 M ${center.x-7} ${center.y-3} h14 v11 h-14 z" fill="none" stroke="#62748a" stroke-width="1.6" stroke-linejoin="round"/><text class="region-label" x="${center.x}" y="${center.y+11}" text-anchor="middle">${escapeHtml(r.label)}</text></g>`;
+      return `<g class="region-area ${owned?'is-open':'is-locked'} region-${r.id}">${shapes}${lock}</g>`;
     }).join("");
     // Straßen: jede Stadt mit ihren 2–3 nächsten Nachbarn verbinden
     const roads = new Set();
@@ -1250,13 +1272,18 @@
       </g>`;
     }).join("");
     // viewBox an die Umrisslinie anpassen (mit etwas Rand für Beschriftungen)
-          const pts = REGIONS.flatMap(r=>regionPolygon(r));
+          const pts = REGIONS.flatMap(r=>regionPolygons(r).flat());
     const minX = Math.min(...pts.map((p) => p.x)) - 6;
     const minY = Math.min(...pts.map((p) => p.y)) - 6;
     const maxX = Math.max(...pts.map((p) => p.x)) + 6;
     const maxY = Math.max(...pts.map((p) => p.y)) + 6;
     mapBounds={x:minX,y:minY,w:maxX-minX,h:maxY-minY};
-    if (!mapView) mapView={...mapBounds};
+    if (!mapView) {
+      // Anfangsansicht: Bayern und angrenzende Regionen größer; ganze Karte bleibt per Knopf erreichbar.
+      const focus=project(49.1,11.8);
+      const w=mapBounds.w*0.72,h=mapBounds.h*0.72;
+      mapView={x:focus.x-w/2,y:focus.y-h/2,w,h};
+    }
     svg.setAttribute("viewBox", viewBoxText());
           svg.innerHTML = `<title>Logistikkarte mit freischaltbaren Regionen</title>
         ${regions}
